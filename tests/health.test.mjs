@@ -27,3 +27,12 @@ test('repairProductWhitespace trims product and variant names and marks changed 
   assert.equal(products[0].variants[0].name, 'รุ่น');
   assert.equal(products[0].dirty, true);
 });
+
+test('health reports missing variants and categories without modifying products', () => {
+  const products = [{id:'p', name:'ท่อ', variants:[], categoryIds:[]}];
+  const before = JSON.stringify(products);
+  const findings = inspectProductQuality(products);
+  assert.ok(findings.some(f => f.type === 'category-missing'));
+  assert.ok(findings.some(f => f.type === 'no-active-variant'));
+  assert.equal(JSON.stringify(products), before);
+});

@@ -11,65 +11,21 @@ export function normalizeName(value) {
     .replace(/\s+/g, ' ').trim();
 }
 
-const activeVariants = product => (product.variants || []).filter(v => v && v.active !== false);
-const variantKey = v => `${normalizeName(v.name)}|${Number(v.price)}|${Number(v.costPrice)}|` +
-  (v.fractions || []).map(f => `${normalizeName(f.name)}:${Number(f.ratio)}:${Number(f.price)}`).sort().join(',');
-const totalStock = product => activeVariants(product).reduce((sum, v) => sum + (Number(v.stock) || 0), 0);
-
-// แนะนำตัวที่ควรเก็บ: ครอบคลุมรุ่นมาก > มีสต็อก > มีบาร์โค้ด > มีรูป > มีรหัส
-function keeperScore(product) {
-  const variants = activeVariants(product);
-  const hasImage = product.imageLocalData || String(product.imageUrl || '').startsWith('data:') ? 1 : 0;
-  const hasBarcode = variants.filter(v => v.barcode || (v.fractions || []).some(f => f.barcode)).length;
-  return [
-    hasImage, // 1. ต้องการสินค้าที่มีรูปก่อนเสมอ (รูปมาก่อน)
-    totalStock(product), // 2. มีจำนวนสต็อกคงเหลือจริง
-    hasBarcode, // 3. มีรหัสบาร์โค้ดสำหรับสแกนขาย
-    new Set(variants.map(variantKey)).size, // 4. ความหลากหลายของรุ่นสินค้า
-    product.code ? 1 : 0 // 5. มีรหัสสินค้า (Auto-SKU)
-  ];
-}const compareScore = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return b[i] - a[i]; return 0; };
-
-/**
- * กลุ่มสินค้าที่เปิดขายอยู่และชื่อซ้ำกัน
- * safe=true: ตัวที่จะปิดไม่มีอะไรที่ตัวที่เก็บไว้ไม่มี (รุ่น/ราคา/ทุนตรงกัน ไม่มีสต็อก บาร์โค้ด รหัส หรือรูปของตัวเอง)
- */
+// ชื่อเหมือนกันเป็นเพียงคำเตือน ไม่ใช่หลักฐานว่าสินค้าซ้ำ
 export function findDuplicateGroups(products = []) {
-  const byName = new Map();
+  const groups = new Map();
   for (const product of products) {
-    if (!product || typeof product !== 'object' || product.active === false) continue;
+    if (!product || product.active === false) continue;
     const key = normalizeName(product.name);
     if (!key) continue;
-    if (!byName.has(key)) byName.set(key, []);
-    byName.get(key).push(product);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(product);
   }
-  return [...byName.entries()].filter(([, list]) => list.length > 1).map(([key, list]) => {
-    const sorted = [...list].sort((a, b) => compareScore(keeperScore(a), keeperScore(b)));
-    const keeper = sorted[0];
-    return { key, products: sorted, keeperId: keeper.id, safe: sorted.slice(1).every(other => isRedundant(other, keeper)) };
-  });
+  return [...groups].filter(([, list]) => list.length > 1)
+    .map(([key, products]) => ({ key, products }));
 }
-
-export function isRedundant(other, keeper) {
-  const kept = new Set(activeVariants(keeper).map(variantKey));
-  const barcodes = p => activeVariants(p).flatMap(v => [v.barcode, v.sku, ...(v.fractions || []).map(f => f.barcode)]).filter(Boolean);
-  const keptCodes = new Set(barcodes(keeper));
-  return activeVariants(other).every(v => kept.has(variantKey(v)) && !(Number(v.stock) > 0))
-    && barcodes(other).every(code => keptCodes.has(code))
-    && (!other.code || other.code === keeper.code)
-    && !(other.imageLocalData || String(other.imageUrl || '').startsWith('data:'));
-}
-
-/**
- * ปิดขายตัวซ้ำ (ไม่ลบ เปิดคืนได้ ประวัติการขายอยู่ครบ) ไม่ย้ายหรือบวกสต็อก เพราะอาจเป็นการนับซ้ำ
- * คืนรายการสินค้าที่ถูกเปลี่ยน
- */
-export function deactivateDuplicates(group, keeperId = group.keeperId) {
-  if (!group.products.some(p => p.id === keeperId)) throw new Error('ไม่พบสินค้าที่เลือกเก็บไว้');
-  const changed = group.products.filter(p => p.id !== keeperId && p.active !== false);
-  for (const product of changed) { product.active = false; product.dirty = true; }
-  return changed;
-}
+const activeVariants = product => (Array.isArray(product.variants) ? product.variants : [])
+  .filter(v => v && typeof v === 'object' && v.active !== false);
 
 // คำเตือนคุณภาพข้อมูล (สินค้าที่เลิกขายแล้วไม่นับ)
 export function inspectProductQuality(products = []) {
@@ -83,6 +39,10 @@ export function inspectProductQuality(products = []) {
   }
   for (const product of products) {
     if (!product || typeof product !== 'object' || product.active === false) continue;
+    if (!Array.isArray(product.categoryIds) || !product.categoryIds.length)
+      add('category-missing', product, null, 'ยังไม่เชื่อมหมวดหมู่');
+    if (!activeVariants(product).length)
+      add('no-active-variant', product, null, 'ไม่มีรุ่นที่เปิดขาย');
     if (/\uFFFD/.test(String(product.name || ''))) add('name-encoding', product, activeVariants(product)[0], 'ชื่อมีตัวอักษรเสีย (ปัญหาการเข้ารหัสไฟล์)');
     const names = new Map();
     for (const variant of activeVariants(product)) {
@@ -101,10 +61,11 @@ export function inspectProductQuality(products = []) {
   return findings;
 }
 
-const WARNINGS = new Set(['product-name-duplicate', 'price-zero', 'price-below-cost', 'cost-zero', 'variant-name-duplicate']);
+const WARNINGS = new Set(['category-missing', 'product-name-duplicate', 'price-zero', 'price-below-cost', 'cost-zero', 'variant-name-duplicate']);
 export const severityOf = type => (WARNINGS.has(type) ? 'warning' : 'error');
 
 export const TYPE_LABELS = {
+  'category-missing':'ไม่มีหมวดหมู่', 'no-active-variant':'ไม่มีรุ่นเปิดขาย',
   'product-name-duplicate': 'ชื่อสินค้าซ้ำ', 'price-zero': 'ราคาขายเป็น 0', 'price-below-cost': 'ขายต่ำกว่าทุน',
   'cost-zero': 'ไม่มีราคาทุน', 'variant-name-duplicate': 'ชื่อรุ่นซ้ำ', 'barcode-duplicate': 'บาร์โค้ดซ้ำ',
   'product-name':'ไม่มีชื่อสินค้า', 'variants':'ไม่มีรุ่นสินค้า', 'variant-name':'ไม่มีชื่อรุ่น',

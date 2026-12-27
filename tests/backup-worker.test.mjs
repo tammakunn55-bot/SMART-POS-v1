@@ -23,3 +23,16 @@ test('backup worker is included in offline shell', async () => {
   const sw = await readFile(new URL('../service-worker.js', import.meta.url), 'utf8');
   assert.ok(sw.includes('./src/features/backup-worker.js'));
 });
+
+test('incremental worker builds a valid backup from batches', async () => {
+  let result;
+  const self = { postMessage: value => { result = value; } };
+  vm.runInNewContext(source, { self, Blob });
+  for (const data of [
+    {command:'start'}, {command:'append',text:'{"state":{"products":['},
+    {command:'batch',rows:[{id:'a'},{id:'b'}],comma:false},
+    {command:'batch',rows:[{id:'c'}],comma:true},
+    {command:'append',text:']}}'}, {command:'finish'}
+  ]) self.onmessage({data});
+  assert.deepEqual(JSON.parse(await result.blob.text()).state.products.map(x=>x.id), ['a','b','c']);
+});

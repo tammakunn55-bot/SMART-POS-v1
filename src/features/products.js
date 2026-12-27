@@ -217,7 +217,7 @@ export function createProducts({
   let productPage = 1;
   const picked = new Set();
   let pageIds = [], filteredIds = [];
-  const columnStorageKey = 'smart-pos-product-columns-v3';
+  const columnStorageKey = 'smart-pos-product-columns-v106';
   const defaultColumns = ['image','name','variant','price','stock','status'];
   const savedColumns = localStorage.getItem(columnStorageKey);
   const parsedColumns = savedColumns?.split(',').filter(id => PRODUCT_COLUMNS.some(column => column.id === id)) || [];
@@ -281,6 +281,7 @@ export function createProducts({
   function updateBulkBar() {
     $('bulk-count').textContent = `เลือก ${picked.size.toLocaleString('th-TH')} สินค้า`;
     $('bulk-page').checked = pageIds.length > 0 && pageIds.every(id => picked.has(id));
+    if (picked.size) document.querySelector('#page-products .product-bulk-panel').open = true;
   }
 
   async function applyBulk(change, newCategory = null) {
@@ -459,14 +460,14 @@ export function createProducts({
     const costFilter = $('product-cost-filter').value;
     const imageFilter = $('product-image-filter').value;
     const groupCategoryIds = groupId ? new Set([groupId, ...state.categories.filter(category => category.parentId === groupId).map(category => category.id)]) : null;
-    const rows = state.products.flatMap(product => (product.variants || []).map(variant => ({ product, variant }))).filter(({product,variant}) =>
+    const rows = state.products.flatMap(product => ((product.variants || []).length ? product.variants : [{ id:'', name:'', missing:true }]).map(variant => ({ product, variant }))).filter(({product,variant}) =>
       (!statusFilter || (statusFilter === 'active' ? product.active !== false : product.active === false)) &&
       (!query || [product.name,product.code,variant.name,variant.barcode,variant.sku].some(value => String(value || '').toLocaleLowerCase('th').includes(query))) &&
       (!groupCategoryIds || (product.categoryIds || []).some(id => groupCategoryIds.has(id))) &&
       (!categoryId || (product.categoryIds || []).includes(categoryId)) &&
       (priceFilter !== 'missing' || isMissingPrice(variant.price)) &&
       (costFilter !== 'missing' || isMissingPrice(variant.costPrice)) &&
-      (!imageFilter || (imageFilter === 'has-image' ? !!String(product.imageUrl || '').trim() : !String(product.imageUrl || '').trim()))
+      (!imageFilter || (imageFilter === 'has-image' ? !!String(variant.imageUrl || variant.imageLocalData || product.imageUrl || product.imageLocalData || '').trim() : !String(product.imageUrl || '').trim()))
     );
     rows.sort((a, b) => {
       const getValue = row => sortColumn === 'name' ? row.product.name : sortColumn === 'code' ? row.product.code || row.variant.sku || row.variant.barcode : row.variant[sortColumn];
@@ -480,7 +481,7 @@ export function createProducts({
     const pageCount = Math.max(1,Math.ceil(rows.length / pageSize));
     productPage = Math.min(productPage,pageCount);
     const visible = rows.slice((productPage-1)*pageSize,productPage*pageSize);
-    $('product-table').innerHTML = visible.map(row => `<tr><td class="col-pick"><input type="checkbox" data-pick="${esc(row.product.id)}" ${picked.has(row.product.id) ? 'checked' : ''} style="width:22px;height:22px"></td>${PRODUCT_COLUMNS.filter(column => visibleColumns.has(column.id)).map(column => `<td class="col-${column.id}">${cellHtml(column.id, row, cellContext())}</td>`).join('')}<td><div class="product-row-actions"><button class="btn small" data-edit-product="${esc(row.product.id)}" data-edit-variant="${esc(row.variant.id)}">แก้ไข</button><button class="btn small" data-adjust-stock="${esc(row.variant.id)}">สต็อก</button><details class="product-more"><summary class="btn small" aria-label="คำสั่งเพิ่มเติม">⋯</summary><div><button class="btn small" data-add-variant="${esc(row.product.id)}">เพิ่มรุ่น</button><button class="btn small" data-toggle-variant="${esc(row.variant.id)}">${row.variant.active === false ? 'เปิดรุ่น' : 'ปิดรุ่น'}</button><button class="btn small danger" data-delete-product="${esc(row.product.id)}">ลบสินค้า</button></div></details></div></td></tr>`).join('') || `<tr><td colspan="${visibleColumns.size + 2}" class="empty">ไม่มีสินค้า</td></tr>`;
+    $('product-table').innerHTML = visible.map(row => row.variant.missing ? `<tr><td class="col-pick"><input type="checkbox" data-pick="${esc(row.product.id)}" ${picked.has(row.product.id) ? 'checked' : ''}></td><td colspan="${visibleColumns.size}"><b>${esc(row.product.name)}</b><div class="muted">${esc(row.product.code || '')} · ยังไม่มีรุ่น / หน่วยขาย</div></td><td><button class="btn small" data-add-variant="${esc(row.product.id)}">เพิ่มรุ่น</button></td></tr>` : `<tr><td class="col-pick"><input type="checkbox" data-pick="${esc(row.product.id)}" ${picked.has(row.product.id) ? 'checked' : ''} style="width:22px;height:22px"></td>${PRODUCT_COLUMNS.filter(column => visibleColumns.has(column.id)).map(column => `<td class="col-${column.id}">${cellHtml(column.id, row, cellContext())}</td>`).join('')}<td><div class="product-row-actions"><button class="btn small" data-edit-product="${esc(row.product.id)}" data-edit-variant="${esc(row.variant.id)}">แก้ไข</button><button class="btn small" data-adjust-stock="${esc(row.variant.id)}">สต็อก</button><details class="product-more"><summary class="btn small" aria-label="คำสั่งเพิ่มเติม">⋯</summary><div><button class="btn small" data-add-variant="${esc(row.product.id)}">เพิ่มรุ่น</button><button class="btn small" data-toggle-variant="${esc(row.variant.id)}">${row.variant.active === false ? 'เปิดรุ่น' : 'ปิดรุ่น'}</button><button class="btn small danger" data-delete-product="${esc(row.product.id)}">ลบสินค้า</button></div></details></div></td></tr>`).join('') || `<tr><td colspan="${visibleColumns.size + 2}" class="empty">ไม่มีสินค้า</td></tr>`;
     pageIds = [...new Set(visible.map(row => row.product.id))];
     filteredIds = rows.map(row => row.product.id);
     updateBulkBar();
@@ -707,6 +708,7 @@ export function createProducts({
   // Read-only diagnostics: never merge, delete or rewrite stock from a health scan.
   let healthFilter = '';
   let healthPage = 0;
+  let healthSnapshot = null;
   const HEALTH_LIMIT = 40;
   const healthLabels = {
     'variants':'ไม่มีรุ่นสินค้า', 'variant-row':'ข้อมูลรุ่นไม่ถูกต้อง',
@@ -719,8 +721,11 @@ export function createProducts({
     'cost-zero':'ต้นทุนเป็นศูนย์', 'variant-name-duplicate':'ชื่อรุ่นซ้ำ', 'product-row':'ข้อมูลสินค้าไม่ถูกต้อง', 'product-list':'รายการสินค้าไม่ถูกต้อง'
   };
   async function showProductHealth() {
-    const active = state.products.filter(p => p && p.active !== false).map(p => ({ ...p, variants:Array.isArray(p.variants) ? p.variants.filter(v => !v || v.active !== false) : p.variants }));
-    const findings = [...inspectProductHealth(active), ...inspectProductQuality(active)];
+    if (!healthSnapshot) {
+      const active = state.products.filter(p => p && p.active !== false).map(p => ({ ...p, variants:Array.isArray(p.variants) ? p.variants.filter(v => !v || v.active !== false) : p.variants }));
+      healthSnapshot = { active, findings:[...inspectProductHealth(active), ...inspectProductQuality(active).filter(f => f.type !== 'no-active-variant')] };
+    }
+    const { active, findings } = healthSnapshot;
     const counts = new Map();
     for (const f of findings) counts.set(f.type, (counts.get(f.type) || 0) + 1);
     if (healthFilter && !counts.has(healthFilter)) { healthFilter = ''; healthPage = 0; }
@@ -740,8 +745,8 @@ export function createProducts({
       <div class="row health-actions"><button class="btn" id="health-rescan">ตรวจใหม่</button><button class="btn" id="health-export" ${findings.length ? '' : 'disabled'}>ส่งออกรายงาน CSV</button></div>
       <div class="health-filters">${chips}</div><div id="health-result-list" class="health-results"></div>
       <div class="row between"><button class="btn small" id="health-prev" ${healthPage ? '' : 'disabled'}>ก่อนหน้า</button><span class="muted">หน้า ${healthPage+1}/${pages} · ${shown.length} ข้อ</span><button class="btn small" id="health-next" ${healthPage+1<pages ? '' : 'disabled'}>ถัดไป</button></div></div></div>`;
-    $('health-close').onclick = () => { root.innerHTML = ''; healthPage = 0; };
-    $('health-rescan').onclick = () => { healthPage = 0; showProductHealth().catch(showError); };
+    $('health-close').onclick = () => { root.innerHTML = ''; healthPage = 0; healthSnapshot = null; };
+    $('health-rescan').onclick = () => { healthSnapshot = null; healthPage = 0; showProductHealth().catch(showError); };
     $('health-prev').onclick = () => { healthPage--; showProductHealth().catch(showError); };
     $('health-next').onclick = () => { healthPage++; showProductHealth().catch(showError); };
     $('health-export').onclick = () => {
@@ -1011,7 +1016,7 @@ export function createProducts({
     $('bulk-clear').onclick = () => { picked.clear(); renderProducts(); };
     document.querySelectorAll('[data-bulk]').forEach(button => button.onclick = () => openBulk(button.dataset.bulk).catch(error => showError(error)));
     $('product-add').onclick = addProductDialog;
-    $('product-health-check').onclick = () => { healthFilter = ''; healthPage = 0; showProductHealth().catch(showError); };
+    $('product-health-check').onclick = () => { healthFilter = ''; healthPage = 0; healthSnapshot = null; showProductHealth().catch(showError); };
     $('product-import').onclick = () => $('product-import-file').click();
     $('product-import-file').onchange = async event => {
       const file = event.target.files?.[0];

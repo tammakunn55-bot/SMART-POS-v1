@@ -1,31 +1,49 @@
-import { serializeBackup } from './backup-serialize.js';
+import { serializeBackup, serializeBackupInWorker } from './backup-serialize.js';
 // สำรองและกู้คืนข้อมูล
 // รับสิ่งที่ต้องใช้ผ่านพารามิเตอร์ (dependency injection) ไม่อ้างตัวแปรของ app.js โดยตรง
 export function createBackup({ $, TABLES, bumpDataVersion, getProductGroups, productManagement, queueAdd, queueClear, queueList, refreshReportsIfVisible, renderCart, renderCategories, renderCustomers, renderSettings, renderSaleProducts, safeSync, saveProductGroups, saveState, state, todayKey }) {
 let backupBusy = false;
+let readyBackup = null;
+function saveReadyBackup() {
+  if (!readyBackup) return;
+  const link = document.createElement('a');
+  link.href = readyBackup.url;
+  link.download = readyBackup.name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  const old = readyBackup;
+  readyBackup = null;
+  const button = $('backup-data');
+  if (button) button.textContent = 'สำรองข้อมูล';
+  setTimeout(() => URL.revokeObjectURL(old.url), 120000);
+}
 async function downloadBackup() {
   if (backupBusy) return;
   const button = $('backup-data');
-  const original = button?.textContent;
+  // A second user gesture permits downloads on browsers that block delayed clicks.
+  if (readyBackup) { saveReadyBackup(); return; }
+  const original = button?.textContent || 'สำรองข้อมูล';
   backupBusy = true;
   if (button) { button.disabled = true; button.textContent = 'กำลังสำรองข้อมูล…'; }
   try {
-    // Yield before any database work; avoid cloning the entire state into a Worker.
     await new Promise(resolve => setTimeout(resolve, 0));
     const queue = await queueList();
     const payload = { format:'SMART-POS-BACKUP', version:100, exportedAt:new Date().toISOString(), state, productGroups:getProductGroups(), queue };
-    const blob = await serializeBackup(payload, count => {
+    const progress = count => {
       if (button) button.textContent = `กำลังสำรอง… ${count} รายการ`;
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url; link.download = `SMART-POS-backup-${todayKey()}.json`;
-    document.body.appendChild(link);
-    link.click(); link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 120000);
+    };
+    const blob = typeof Worker !== 'undefined'
+      ? await serializeBackupInWorker(payload, progress)
+      : await serializeBackup(payload, progress);
+    readyBackup = { url:URL.createObjectURL(blob), name:`SMART-POS-backup-${todayKey()}.json` };
+    if (button) button.textContent = 'ดาวน์โหลดไฟล์สำรอง';
+  } catch (error) {
+    if (button) button.textContent = original;
+    throw error;
   } finally {
     backupBusy = false;
-    if (button) { button.disabled = false; button.textContent = original; }
+    if (button) button.disabled = false;
   }
 }
 

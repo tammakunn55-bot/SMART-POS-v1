@@ -7,8 +7,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="SMART-POS">
-  <meta name="description" content="SMART-POS v1.0.5 โปรแกรมขายสินค้า">
-  <title>SMART-POS v1.0.5</title>
+  <meta name="description" content="SMART-POS v1.0.7 โปรแกรมขายสินค้า">
+  <title>SMART-POS v1.0.7</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
@@ -45,7 +45,20 @@
     @media(max-width:600px){.health-summary>div{padding:7px}.health-summary span{font-size:11px}.health-item{align-items:flex-start}.health-panel{padding:12px}#page-products .table-wrap{max-height:60vh}}
   </style>
   <link rel="stylesheet" href="src/styles/sale.css">
-</head>
+<style>
+#page-products .section-head{margin-bottom:16px}
+#page-products .product-filter-panel,#page-products .product-bulk-panel{display:block;background:#fff;border:1px solid #dbe4ef;border-radius:14px}
+#page-products details>summary{cursor:pointer;font-weight:650;min-height:36px;align-content:center}
+#page-products details[open]>summary{margin-bottom:12px}
+#page-products .table-wrap{border-radius:14px;border:1px solid #dbe4ef;background:white}
+#page-products thead{background:#edf3fb}
+#page-products td{vertical-align:middle}
+#page-products .product-row-actions{display:flex;gap:6px;align-items:center;white-space:nowrap}
+#page-products .product-more{position:relative}
+#page-products .product-more>div{position:absolute;right:0;z-index:5;background:white;border:1px solid #dbe4ef;border-radius:10px;padding:8px;box-shadow:0 8px 24px #0f172a22;display:grid;gap:5px}
+#page-products .field{min-height:40px}
+#page-products .product-filter-panel .row{align-items:end}
+</style></head>
 <body>
   <div id="auth-screen" class="auth-wrap">
     <div class="card stack">
@@ -95,8 +108,8 @@
       <section id="page-products" class="page">
         <div class="section-head"><h1>จัดการสินค้า</h1><div class="row" style="flex-wrap:wrap;justify-content:flex-end"><button class="btn primary" id="product-add">+ เพิ่มสินค้า</button></div></div>
         <div class="row" style="margin-bottom:8px;flex-wrap:wrap"><input id="product-filter" class="field grow" placeholder="ค้นหาสินค้า รหัส หรือบาร์โค้ด"><label class="row muted" style="font-size:12px;white-space:nowrap">เรียงตาม<select id="product-sort" class="field" style="width:auto;padding:8px"><option value="name">ชื่อสินค้า</option><option value="code">รหัสสินค้า</option><option value="price">ราคา</option><option value="stock">จำนวนคงเหลือ</option></select></label><button class="btn small" id="product-sort-direction" type="button" aria-label="เรียงจากน้อยไปมาก">↑ น้อยไปมาก</button><details class="column-picker"><summary class="btn small">เลือกคอลัมน์</summary><div id="product-column-options" class="column-picker-options"></div></details><select id="product-page-size" class="field" aria-label="จำนวนแถวต่อหน้า" style="width:88px"><option value="10">10 แถว</option><option value="25" selected>25 แถว</option><option value="50">50 แถว</option><option value="100">100 แถว</option></select></div>
-        <div class="card stack" style="margin-bottom:12px;padding:12px">
-          <div class="row between" style="flex-wrap:wrap"><b>ตัวกรองสินค้า</b><span class="muted" style="font-size:12px">เลือกเงื่อนไขเพื่อกรองรายการในตารางด้านล่าง</span></div>
+        <details class="card stack product-filter-panel" style="margin-bottom:12px;padding:12px"><summary>ตัวกรองเพิ่มเติม</summary>
+          
           <div class="row" style="flex-wrap:wrap">
             <label class="stack" style="flex:1;min-width:145px;font-size:12px">กลุ่ม<select id="product-group-filter" class="field"><option value="">ทุกกลุ่ม</option></select></label>
             <label class="stack" style="flex:1;min-width:145px;font-size:12px">หมวดหมู่<select id="product-category-filter" class="field"><option value="">ทุกหมวดหมู่</option></select></label>
@@ -106,8 +119,8 @@
             <label class="stack" style="flex:1;min-width:145px;font-size:12px">รูปสินค้า<select id="product-image-filter" class="field"><option value="">ทั้งหมด</option><option value="has-image">มีรูป</option><option value="no-image">ไม่มีรูป</option></select></label>
             <button class="btn" id="product-filter-clear" type="button">ล้างตัวกรอง</button>
           </div>
-        </div>
-        <div class="card stack" style="margin-bottom:10px;padding:10px">
+        </details>
+        <details class="card stack product-bulk-panel" style="margin-bottom:10px;padding:10px"><summary>จัดการหลายรายการ</summary>
           <div class="row" style="flex-wrap:wrap"><button class="btn small" id="bulk-all">เลือกทั้งหมดที่ค้นพบ</button><button class="btn small" id="bulk-clear">ล้างการเลือก</button><b id="bulk-count">เลือก 0 สินค้า</b></div>
           <div class="row" style="flex-wrap:wrap">
             <button class="btn small dark" data-bulk="product-group">🗂️ สร้างกลุ่มสินค้า (การ์ดหน้าขาย)</button>
@@ -118,7 +131,7 @@
             <button class="btn small primary" data-bulk="fraction">เพิ่มหน่วยย่อย</button>
           </div>
           <div id="product-groups-bar" class="row" style="flex-wrap:wrap;gap:6px"></div>
-        </div>
+        </details>
         <div class="table-wrap"><table><thead><tr id="product-table-head"></tr></thead><tbody id="product-table"></tbody></table></div><div class="row between" style="margin-top:8px"><span id="product-page-label" class="muted" style="font-size:12px"></span><div class="row"><button class="btn small" id="product-page-prev">ก่อนหน้า</button><button class="btn small" id="product-page-next">ถัดไป</button></div></div>
       </section>
       <section id="page-customers" class="page">

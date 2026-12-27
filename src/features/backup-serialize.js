@@ -26,3 +26,69 @@ export async function serializeBackup(payload, onProgress = () => {}, yieldUI = 
   await writeObject(payload);
   return new Blob(parts, { type:'application/json' });
 }
+
+// Keep JSON encoding off the UI thread. Send bounded batches, not the entire state.
+export async function serializeBackupInWorker(payload, onProgress = () => {}, makeWorker = () => new Worker(new URL('./backup-worker.js', import.meta.url))) {
+  const worker = makeWorker();
+  let pending = null;
+  let timer;
+  let failed = null;
+  const fail = error => {
+    failed = error;
+    if (pending) { clearTimeout(timer); pending.reject(error); pending = null; }
+  };
+  worker.onmessage = ({ data }) => {
+    if (!pending) return;
+    clearTimeout(timer);
+    const current = pending; pending = null;
+    if (data?.error) current.reject(new Error(data.error));
+    else current.resolve(data);
+  };
+  worker.onerror = event => fail(new Error(event.message || 'Backup worker failed'));
+  worker.onmessageerror = () => fail(new Error('Backup worker message failed'));
+  function send(message) {
+    if (failed) return Promise.reject(failed);
+    return new Promise((resolve, reject) => {
+      pending = { resolve, reject };
+      timer = setTimeout(() => fail(new Error('การสำรองข้อมูลใช้เวลานานเกินไป กรุณาลองใหม่')), 60000);
+      try { worker.postMessage(message); } catch (error) { fail(error); }
+    });
+  }
+  const append = text => send({ command:'append', text });
+  let count = 0;
+  async function writeValue(value) {
+    if (Array.isArray(value)) {
+      await append('[');
+      for (let i = 0; i < value.length; i += 16) {
+        const rows = value.slice(i, i + 16);
+        await send({ command:'batch', rows, comma:i > 0 });
+        count += rows.length;
+        onProgress(count);
+      }
+      await append(']');
+    } else {
+      await append(JSON.stringify(value) ?? 'null');
+    }
+  }
+  async function writeObject(object, isRoot = false) {
+    await append('{');
+    const keys = Object.keys(object).filter(key => object[key] !== undefined);
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      await append((i ? ',' : '') + JSON.stringify(key) + ':');
+      if (isRoot && key === 'state') await writeObject(object[key]);
+      else await writeValue(object[key]);
+    }
+    await append('}');
+  }
+  try {
+    await send({ command:'start' });
+    await writeObject(payload, true);
+    const result = await send({ command:'finish' });
+    if (!result?.blob) throw new Error('ไม่ได้รับไฟล์สำรอง');
+    return result.blob;
+  } finally {
+    clearTimeout(timer);
+    worker.terminate();
+  }
+}
