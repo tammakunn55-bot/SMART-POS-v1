@@ -91,3 +91,24 @@ export function splitExistingNames(imported, existing) {
     repeated: imported.filter(p => known.has(normalizeName(p.name)))
   };
 }
+
+export function repairProductWhitespace(products = []) {
+  let repaired = 0;
+  for (const product of products) {
+    if (!product || typeof product !== 'object') continue;
+    let changed = false;
+    for (const row of [product, ...(Array.isArray(product.variants) ? product.variants : [])]) {
+      if (!row || typeof row.name !== 'string') continue;
+      const trimmed = row.name.trim();
+      if (trimmed === row.name) continue;
+      row.name = trimmed;
+      repaired++;
+      changed = true;
+    }
+    if (changed) {
+      product.dirty = true;
+      product.editRev = (Number(product.editRev) || 0) + 1;
+    }
+  }
+  return { repaired };
+}

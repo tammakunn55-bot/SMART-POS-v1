@@ -336,7 +336,8 @@ declare
   v_bill uuid; v_item jsonb; v_idx bigint; v_item_id uuid; v_map jsonb := '[]';
   v_var product_variants%rowtype; v_ratio numeric; v_qty numeric; v_price numeric;
   v_subtotal numeric := 0; v_total numeric; v_discount numeric := coalesce(p_discount_amount,0);
-  v_at timestamptz := coalesce(p_sold_at, now()); v_done int; v_notes text[] := '{}'; v_left numeric;
+  v_at timestamptz := coalesce(p_sold_at, now()); v_done int;
+  v_customer_active boolean; v_customer_debt numeric; v_customer_limit numeric;
 begin
   perform require_owner();
   if not exists(select 1 from app_users where id = p_user_id and auth_user_id = auth.uid()) then
@@ -376,12 +377,10 @@ begin
        where id = (v_item->>'fraction_id')::uuid and variant_id = v_var.id;
       if not found then raise exception 'ไม่พบหน่วยย่อย: %', v_item->>'item_name'; end if;
     end if;
-    -- บิลเกิดขึ้นจริงแล้ว: รับเสมอ แล้วติดธงให้ตรวจ
     update product_variants set stock_quantity = stock_quantity - v_qty / v_ratio
-     where id = v_var.id returning stock_quantity into v_left;
-    if v_left < -0.000005 and not coalesce(p_allow_negative,false) then
-      v_notes := v_notes || ('สต็อกติดลบ: ' || coalesce(v_item->>'item_name','-'));
-    end if;
+     where id = v_var.id
+       and (coalesce(p_allow_negative,false) or stock_quantity >= v_qty / v_ratio);
+    if not found then raise exception 'สต็อกไม่เพียงพอ: %', coalesce(v_item->>'item_name','-'); end if;
     insert into bill_items(bill_id, line_no, product_id, variant_id, fraction_id, fraction_ratio, item_name, quantity, unit_price, unit_cost)
     values (v_bill, v_idx - 1, v_var.product_id, v_var.id, nullif(v_item->>'fraction_id','')::uuid, v_ratio,
             coalesce(v_item->>'item_name','-'), v_qty, v_price, round(v_var.cost_price / v_ratio, 4))
@@ -398,19 +397,18 @@ begin
   update bills set subtotal = v_subtotal, total = v_total where id = v_bill;
 
   if p_payment_method = 'CREDIT' then
-    perform 1 from customers where id = p_customer_id for update;
+    select is_active, debt, credit_limit into v_customer_active, v_customer_debt, v_customer_limit
+      from customers where id = p_customer_id for update;
     if not found then raise exception 'ไม่พบลูกค้าสำหรับขายเชื่อ'; end if;
-    if exists(select 1 from customers where id = p_customer_id and debt + v_total > credit_limit) then
-      v_notes := v_notes || 'เกินวงเงินเครดิต'::text; end if;
+    if not v_customer_active then raise exception 'ลูกค้าถูกปิดใช้งาน ไม่สามารถขายเชื่อได้'; end if;
+    if v_customer_debt + v_total > v_customer_limit then raise exception 'วงเงินเครดิตไม่เพียงพอ'; end if;
     update customers set debt = debt + v_total where id = p_customer_id;
   elsif p_payment_method = 'CASH' then
     insert into cash_entries(op_ref, entry_type, income, description, created_at)
     values (p_bill_number, 'SALE', v_total, 'ขายสินค้า ' || p_bill_number, v_at);
   end if;
 
-  if cardinality(v_notes) > 0 then update bills set review_note = array_to_string(v_notes, ', ') where id = v_bill; end if;
-
-  return jsonb_build_object('bill_id', v_bill, 'bill_items', v_map, 'review_note', array_to_string(v_notes, ', '));
+  return jsonb_build_object('bill_id', v_bill, 'bill_items', v_map, 'review_note', '');
 end $$;
 
 create or replace function public.replace_product_fractions(p_variant_ids uuid[], p_fractions jsonb) returns void

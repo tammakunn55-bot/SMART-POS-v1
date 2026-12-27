@@ -90,8 +90,9 @@ test('app exposes explicit local-vs-server conflict choices', async () => {
 test('master sync stores confirmed server timestamps for product and variant baselines', async () => {
   const { readFile } = await import('node:fs/promises');
   const sync = await readFile(new URL('../src/services/sync-engine.js', import.meta.url), 'utf8');
-  assert.match(sync, /select\('id,updated_at'\)\.in\('id', productIds\)/);
-  assert.match(sync, /select\('id,updated_at'\)\.in\('id', variantIds\)/);
+  assert.match(sync, /select\('id,updated_at'\)\.in\('id', ids\.slice\(i, i \+ SYNC_CHUNK_SIZE\)\)/);
+  assert.match(sync, /fetchUpdatedAt\(client, 'products', productIds\)/);
+  assert.match(sync, /fetchUpdatedAt\(client, 'product_variants', variantIds\)/);
   assert.match(sync, /product\.serverUpdatedAt = productUpdated\.get\(product\.id\)/);
   assert.match(sync, /variant\.updatedAt = variantUpdated\.get\(variant\.id\)/);
 });
@@ -118,9 +119,9 @@ test('master sync uses immutable product snapshots and persists server baselines
   const sync = await readFile(new URL('../src/services/sync-engine.js', import.meta.url), 'utf8');
   assert.match(sync, /const sentSnapshots = new Map\(dirtyProducts\.map\(product => \[product, structuredClone\(product\)\]\)\)/);
   const parentWrite = sync.indexOf("await upsertChunks(client, 'products'");
-  const parentBaseline = sync.indexOf("select('id,updated_at').in('id', productIds)");
+  const parentBaseline = sync.indexOf("fetchUpdatedAt(client, 'products', productIds)");
   const childWrite = sync.indexOf("await upsertChunks(client, 'product_variants'");
-  const childBaseline = sync.indexOf("select('id,updated_at').in('id', variantIds)");
+  const childBaseline = sync.indexOf("fetchUpdatedAt(client, 'product_variants', variantIds)");
   assert.ok(parentWrite >= 0 && parentBaseline > parentWrite && childWrite > parentBaseline && childBaseline > childWrite);
   assert.match(sync, /sentRevisions\.get\(product\)/);
 });

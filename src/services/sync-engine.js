@@ -7,15 +7,27 @@ import { describeSyncError, isRetryableSyncError } from './sync-policy.js';
 let running = false;
 let again = false;
 let lastError = '';
+const pauseWaiters = [];
+const SYNC_CHUNK_SIZE = 100;
 export async function enqueueOperation(operation) { return queueAdd(operation); }
 
 const one = row => (row ? [row] : []);
 
 async function upsertChunks(client, table, rows, conflict = 'id') {
-  for (let i = 0; i < rows.length; i += 250) {
-    const { error } = await client.from(table).upsert(rows.slice(i, i + 250), { onConflict: conflict });
+  for (let i = 0; i < rows.length; i += SYNC_CHUNK_SIZE) {
+    const { error } = await client.from(table).upsert(rows.slice(i, i + SYNC_CHUNK_SIZE), { onConflict: conflict });
     if (error) throw error;
   }
+}
+
+async function fetchUpdatedAt(client, table, ids) {
+  const versions = new Map();
+  for (let i = 0; i < ids.length; i += SYNC_CHUNK_SIZE) {
+    const { data, error } = await client.from(table).select('id,updated_at').in('id', ids.slice(i, i + SYNC_CHUNK_SIZE));
+    if (error) throw error;
+    for (const row of data || []) versions.set(row.id, row.updated_at);
+  }
+  return versions;
 }
 
 // ส่งข้อมูลหลักที่แก้ในเครื่องขึ้นเซิร์ฟเวอร์ แล้วบันทึกเฉพาะแถวที่สถานะเปลี่ยน
@@ -23,6 +35,7 @@ async function upsertChunks(client, table, rows, conflict = 'id') {
 async function syncMasterData(client) {
   const state = getState();
   let sentAny = false;
+  let categoryError = null;
   const dirtyCategories = state.categories.filter(c => c.dirty || !c.serverSynced).sort((a, b) => Number(!!a.parentId) - Number(!!b.parentId));
   const dirtyProducts = state.products.filter(p => (p.dirty || !p.serverSynced) && !p.syncConflict);
   const dirtyCustomers = state.customers.filter(c => c.dirty || !c.serverSynced);
@@ -30,10 +43,16 @@ async function syncMasterData(client) {
 
   if (dirtyCategories.length) {
     const rows = dirtyCategories.map((c, i) => ({ id: c.id, parent_id: c.parentId || null, name: c.name, icon: c.icon || '📁', color: c.color || '#4f46e5', display_order: c.displayOrder ?? i + 1 }));
-    await upsertChunks(client, 'categories', rows);
-    for (const category of dirtyCategories) { category.dirty = false; category.serverSynced = true; }
-    await saveState({ categories: dirtyCategories, meta: false });
-    sentAny = true;
+    try {
+      await upsertChunks(client, 'categories', rows);
+    } catch (error) {
+      categoryError = new Error(`ซิงก์หมวดหมู่ไม่สำเร็จ: ${describeSyncError(error)}`);
+    }
+    if (!categoryError) {
+      for (const category of dirtyCategories) { category.dirty = false; category.serverSynced = true; }
+      await saveState({ categories: dirtyCategories, meta: false });
+      sentAny = true;
+    }
   }
   if (dirtyProducts.length) {
     // ส่ง snapshot คงที่: ถ้าผู้ใช้แก้สินค้าในระหว่างซิงก์ จะไม่ปะปนข้อมูลคนละรุ่นในคำขอเดียว
@@ -51,9 +70,7 @@ async function syncMasterData(client) {
 
     // เก็บ timestamp ของแถวแม่ทันทีหลัง upsert เพื่อไม่ตีความการเขียนของเครื่องตัวเองเป็น conflict
     const productIds = dirtyProducts.map(product => product.id);
-    const productVersions = await client.from('products').select('id,updated_at').in('id', productIds);
-    if (productVersions.error) throw productVersions.error;
-    const productUpdated = new Map((productVersions.data || []).map(row => [row.id, row.updated_at]));
+    const productUpdated = await fetchUpdatedAt(client, 'products', productIds);
     for (const product of dirtyProducts) {
       product.serverSynced = true;
       if (productUpdated.has(product.id)) product.serverUpdatedAt = productUpdated.get(product.id);
@@ -80,11 +97,7 @@ async function syncMasterData(client) {
 
     // เก็บ timestamp ของรุ่นสินค้าทันทีหลัง upsert เช่นกัน
     const variantIds = variants.map(variant => variant.id);
-    const variantVersions = variantIds.length
-      ? await client.from('product_variants').select('id,updated_at').in('id', variantIds)
-      : { data:[], error:null };
-    if (variantVersions.error) throw variantVersions.error;
-    const variantUpdated = new Map((variantVersions.data || []).map(row => [row.id, row.updated_at]));
+    const variantUpdated = await fetchUpdatedAt(client, 'product_variants', variantIds);
     for (const product of dirtyProducts) for (const variant of product.variants || []) {
       if (variantUpdated.has(variant.id)) variant.updatedAt = variantUpdated.get(variant.id);
     }
@@ -137,18 +150,20 @@ async function syncMasterData(client) {
     await saveState({ products: seedProducts, meta: false });
     sentAny = true;
   }
+  if (categoryError) throw categoryError;
   return sentAny;
 }
 
 export async function flushSync() {
+  if (getState().syncPaused) return { sent: 0, pending: (await queueList()).length, paused: true };
   if (running) again = true; // มีงานใหม่ระหว่างกำลังส่ง: ให้รอบที่วิ่งอยู่ส่งต่ออีกรอบ
   if (running || !navigator.onLine) return { sent: 0, pending: (await queueList()).length };
-  const client = await getSupabase();
-  if (!client) return { sent: 0, pending: (await queueList()).length };
   running = true;
   let sent = 0;
   let masterSent = false;
   try {
+    const client = await getSupabase();
+    if (!client) return { sent: 0, pending: (await queueList()).length };
     // ข้อมูลหลักส่งไม่ผ่านต้องไม่ขวางบิลขายและรายการในคิว
     let masterError = null;
     try { masterSent = await syncMasterData(client); } catch (error) { masterError = error; }
@@ -231,8 +246,14 @@ export async function flushSync() {
     throw error;
   } finally {
     running = false;
+    for (const resolve of pauseWaiters.splice(0)) resolve();
     if (again) { again = false; setTimeout(() => flushSync().catch(() => {}), 1000); }
   }
+}
+
+export async function pauseSync() {
+  getState().syncPaused = true;
+  if (running) await new Promise(resolve => pauseWaiters.push(resolve));
 }
 
 export async function syncStatus() {

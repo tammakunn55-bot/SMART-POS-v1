@@ -18,7 +18,8 @@ test('sale uses idempotency, locks and fractional stock', () => {
   assert.match(sale,/stock_quantity >= v_qty \/ v_ratio/);
 });
 test('credit sale locks customer and enforces limit', () => {
-  assert.match(sale,/is_active for update/);
-  assert.match(sale,/debt \+ v_total > credit_limit/);
+  assert.match(sale,/select is_active,[\s\S]*?from customers where id = p_customer_id for update/);
+  assert.match(sale,/if not v_customer_active then raise exception/);
+  assert.match(sale,/v_customer_debt \+ v_total > v_customer_limit/);
   assert.match(sale,/update customers set debt = debt \+ v_total/);
 });

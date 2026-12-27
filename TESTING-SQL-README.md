@@ -1,6 +1,6 @@
 # SMART-POS: SQL and test alignment
 
-Application baseline: v1.0.3, schema 102. The canonical installer remains
+Application baseline: v1.0.12, schema 102. The canonical installer remains
 `SMART-POS-setup 2.sql`; `SMART-POS-backup-id-audit.sql` is not an installer.
 No database changes were made by the test alignment. The installer is for a
 new Supabase project or a database already installed with schema 102, not an

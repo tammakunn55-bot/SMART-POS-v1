@@ -9,10 +9,10 @@ import { createCashManagement } from './features/cash-management.js';
 import { createCart } from './features/cart.js';
 import { showError, logError, getErrors, clearErrors, onErrorsChange } from './services/error-log.js';
 import { APP_VERSION, SCHEMA_VERSION, money, newId, roundMoney, todayKey } from './core/config.js';
-import { loadLocalState, saveState, getState, pullMasterData, addProduct, addCustomer, addSupplier, addCategory, addToCart, cartTotals, prepareLocalSale, commitSaleTransaction, commitOperationState, getDataVersion, bumpDataVersion, pruneSyncedBills, validateCartQuantity } from './data/repository.js';
+import { loadLocalState, saveState, restoreStateAndQueue, getState, pullMasterData, addProduct, addCustomer, addSupplier, addCategory, addToCart, cartTotals, prepareLocalSale, commitSaleTransaction, commitOperationState, getDataVersion, bumpDataVersion, pruneSyncedBills, validateCartQuantity } from './data/repository.js';
 import { getSupabaseConfig, saveSupabaseConfig, getSupabase, getSession, signIn, signOut, bootstrapOwner } from './data/supabase.js';
 import { getDeviceId } from './core/device.js';
-import { enqueueOperation, flushSync, syncStatus, listQueuedOperations, retryQueuedOperation, removeQueuedOperation } from './services/sync-engine.js';
+import { enqueueOperation, flushSync, pauseSync, syncStatus, listQueuedOperations, retryQueuedOperation, removeQueuedOperation } from './services/sync-engine.js';
 import { importImages } from './services/image-import.js';
 import { queueList, queueClear, queueAdd, TABLES } from './data/idb.js';
 import { createProducts } from './features/products.js';
@@ -312,10 +312,13 @@ async function safeSync() {
     setNetworkState();
     const status = await syncStatus();
     renderErrorCenter().catch(console.warn);
-    if (status.conflicts) $('sync-now').textContent = `ข้อมูลชนกัน ${status.conflicts}`;
+    if (result.paused) {
+      $('sync-now').textContent = 'รอตรวจสอบ';
+      $('sync-now').title = 'ข้อมูลที่กู้คืนยังไม่ซิงก์ กดปุ่มนี้เพื่อเริ่มซิงก์';
+    } else if (status.conflicts) $('sync-now').textContent = `ข้อมูลชนกัน ${status.conflicts}`;
     else if (status.failed) $('sync-now').textContent = `ส่งไม่สำเร็จ ${status.failed}`;
     else if (result.pending) $('sync-now').textContent = `ค้าง ${result.pending}`;
-    else $('sync-now').textContent = lastPullError ? 'ดึงไม่สำเร็จ' : 'ส่งแล้ว';
+    else { $('sync-now').textContent = lastPullError ? 'ดึงไม่สำเร็จ' : 'ส่งแล้ว'; $('sync-now').title = ''; }
     if (result.sent > 0) { if (activePage === 'purchasing') await renderPurchasing(); refreshReportsIfVisible(); }
   } catch (error) {
     $('sync-now').textContent = 'ส่งไม่สำเร็จ';
@@ -483,7 +486,7 @@ salesOperations = createSales({
 // ระบบย่อย: ประกอบหลังจากสิ่งที่ต้องพึ่งพาพร้อมแล้ว
 ({ animateCart, showCart, renderCart, updatePaymentFields } = createCart({ $, cartTotals, esc, money, playSoundEffect, saveState, state, validateCartQuantity, notify }));
 ({ renderPurchasing, addSupplierDialog, receiveGoodsDialog } = createPurchasing({ $, addSupplier, commitOperationState, esc, getSupabase, getVariantRows, listQueuedOperations, logError, modalForm, money, newId, productManagement, renderSaleProducts, safeSync, saveState, state, payPayable }));
-({ downloadBackup, restoreBackup } = createBackup({ $, TABLES, bumpDataVersion, getProductGroups, productManagement, queueAdd, queueClear, queueList, refreshReportsIfVisible, renderCart: () => renderCart(), renderCategories, renderCustomers, renderSettings, renderSaleProducts, safeSync, saveProductGroups, saveState, state, todayKey }));
+({ downloadBackup, restoreBackup } = createBackup({ $, TABLES, bumpDataVersion, getProductGroups, pauseSync, productManagement, queueList, refreshReportsIfVisible, renderCart: () => renderCart(), renderCategories, renderCustomers, renderSettings, renderSaleProducts, restoreStateAndQueue, safeSync, saveProductGroups, state, todayKey }));
 
 function refreshReportsIfVisible() {
   reportsFeature.refreshIfVisible();
@@ -595,7 +598,13 @@ async function init() {
   };
   $('save-store').onclick = async () => { state.storeName=$('store-name').value.trim(); state.storeAddress=$('store-address').value.trim(); state.promptPayId=$('promptpay-id').value.trim(); await saveState(); $('store-label').textContent=state.storeName || 'ระบบขายสินค้า'; alert('บันทึกข้อมูลร้านแล้ว'); };
   $('cash-entry-add').onclick = () => addCashEntry();
-  $('sync-now').onclick = async () => { const status = await syncStatus(); if (status.conflicts) await openProductConflictManager(); else if (status.failed) await openSyncFailureManager(); else { await safeSync(); await refreshFromServer({ throttleMs:0 }); } };
+  $('sync-now').onclick = async () => {
+    if (state.syncPaused) { state.syncPaused = false; await saveState(); }
+    const status = await syncStatus();
+    if (status.conflicts) await openProductConflictManager();
+    else if (status.failed) await openSyncFailureManager();
+    else { await safeSync(); await refreshFromServer({ throttleMs:0 }); }
+  };
   $('full-refresh').onclick = async () => { if (!confirm('ดึงข้อมูลสินค้า/ลูกค้าทั้งหมดจากเซิร์ฟเวอร์ใหม่หรือไม่? (ใช้เมื่อข้อมูลในเครื่องไม่ตรงกับเซิร์ฟเวอร์)')) return; const ok = await refreshFromServer({ force:true, throttleMs:0 }); alert(ok ? 'ดึงข้อมูลใหม่เรียบร้อย' : 'ดึงข้อมูลไม่สำเร็จ กรุณาลองใหม่'); };
   $('scan-open').onclick = () => openBarcodeScanner();
   $('category-left').onclick = () => $('sale-categories').scrollBy({ left:-180, behavior:'smooth' });

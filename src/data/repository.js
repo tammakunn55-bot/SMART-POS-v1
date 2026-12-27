@@ -8,7 +8,7 @@ const LEGACY_STATE_KEY = 'app-state-v1';
 
 // ค่าเล็ก ๆ ที่เก็บรวมใน store "meta" (ตะกร้า, ตั้งค่า, เคอร์เซอร์การดึงข้อมูล ฯลฯ)
 const META_KEYS = [
-  'storeName', 'storeAddress', 'promptPayId', 'ownerId', 'ownerName', 'settings',
+  'storeName', 'storeAddress', 'promptPayId', 'ownerId', 'ownerName', 'settings', 'syncPaused',
   'lastPulledAt', 'pullCursors', 'reportCache', 'cart', 'heldBills', 'pendingReturns'
 ];
 
@@ -18,6 +18,7 @@ const emptyState = () => ({
   bills: [], salesHistory: [], pendingReturns: [], cashEntries: [], purchaseHistory: [], payables: [],
   cart: [], heldBills: [],
   settings: { preventNegativeStock: false },
+  syncPaused: false,
   lastPulledAt: null, pullCursors: {}, reportCache: null
 });
 
@@ -51,6 +52,19 @@ export function buildStateWriteOps(spec = {}) {
 
 export async function saveState(spec = {}) {
   await idbWrite(buildStateWriteOps(spec));
+}
+
+export async function restoreStateAndQueue(operations) {
+  const now = Date.now();
+  const queued = operations.map((operation, index) => ({
+    ...operation, id:newId(), status:'pending', tries:0, createdAt:now + index
+  }));
+  const fullState = Object.fromEntries(Object.keys(TABLES).map(name => [name, true]));
+  await idbWrite([
+    ...buildStateWriteOps(fullState),
+    { store:'queue', clear:true, put:queued }
+  ]);
+  return queued;
 }
 
 // บันทึกข้อมูลธุรกิจและคิวซิงก์ใน IndexedDB transaction เดียว

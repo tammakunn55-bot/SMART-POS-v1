@@ -2,8 +2,10 @@
 import { showError } from '../services/error-log.js';
 import { captureState } from '../data/state-rollback.js';
 import { splitExistingNames, normalizeName } from './product-names.js';
+import { repairProductWhitespace } from './product-health.js';
 import { TABLE_COLUMNS as PRODUCT_COLUMNS, cellHtml, rowNotes, applyCellEdit } from './product-table.js';
 
+export { repairProductWhitespace };
 
 function parseCsv(text) {
   const rows = []; let row = [], field = '', quoted = false;
