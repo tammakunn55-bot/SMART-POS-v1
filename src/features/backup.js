@@ -1,12 +1,32 @@
+import { serializeBackup } from './backup-serialize.js';
 // สำรองและกู้คืนข้อมูล
 // รับสิ่งที่ต้องใช้ผ่านพารามิเตอร์ (dependency injection) ไม่อ้างตัวแปรของ app.js โดยตรง
 export function createBackup({ $, TABLES, bumpDataVersion, getProductGroups, productManagement, queueAdd, queueClear, queueList, refreshReportsIfVisible, renderCart, renderCategories, renderCustomers, renderSettings, renderSaleProducts, safeSync, saveProductGroups, saveState, state, todayKey }) {
+let backupBusy = false;
 async function downloadBackup() {
-  const payload = { format:'SMART-POS-BACKUP', version:100, exportedAt:new Date().toISOString(), state:structuredClone(state), productGroups:getProductGroups(), queue:await queueList() };
-  const blob = new Blob([JSON.stringify(payload,null,2)], {type:'application/json'});
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a'); link.href=url; link.download=`SMART-POS-backup-${todayKey()}.json`; link.click();
-  URL.revokeObjectURL(url);
+  if (backupBusy) return;
+  const button = $('backup-data');
+  const original = button?.textContent;
+  backupBusy = true;
+  if (button) { button.disabled = true; button.textContent = 'กำลังสำรองข้อมูล…'; }
+  try {
+    // Yield before any database work; avoid cloning the entire state into a Worker.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const queue = await queueList();
+    const payload = { format:'SMART-POS-BACKUP', version:100, exportedAt:new Date().toISOString(), state, productGroups:getProductGroups(), queue };
+    const blob = await serializeBackup(payload, count => {
+      if (button) button.textContent = `กำลังสำรอง… ${count} รายการ`;
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url; link.download = `SMART-POS-backup-${todayKey()}.json`;
+    document.body.appendChild(link);
+    link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 120000);
+  } finally {
+    backupBusy = false;
+    if (button) { button.disabled = false; button.textContent = original; }
+  }
 }
 
 async function restoreBackup(file) {
