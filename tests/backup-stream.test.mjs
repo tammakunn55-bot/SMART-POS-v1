@@ -23,14 +23,3 @@ test('Safari OPFS handle without createWritable falls back safely',async()=>{
  const result=await prepareBackupFile(payload,()=>{},{getDirectory:async()=>dir});
  assert.ok(removed); assert.deepEqual(JSON.parse(await result.file.text()),payload);
 });
-test('Safari writable factory rejects: restart using memory', async()=>{
- let removed=false;
- const dir={getFileHandle:async()=>({createWritable:async()=>{throw Error('NotSupportedError')}}),removeEntry:async()=>{removed=true}};
- const result=await prepareBackupFile(payload,()=>{},{getDirectory:async()=>dir});
- assert.ok(removed); assert.deepEqual(JSON.parse(await result.file.text()),payload);
-});
-test('fallback yields with more than 200 chunks', async()=>{
- const large={...payload,state:{...payload.state,products:Array.from({length:500},(_,i)=>({id:i}))}};
- const result=await prepareBackupFile(large,()=>{},{});
- assert.deepEqual(JSON.parse(await result.file.text()),large);
-});

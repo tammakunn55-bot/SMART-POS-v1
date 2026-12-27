@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 const sql = readFileSync(new URL('../SMART-POS-setup 2.sql', import.meta.url),'utf8');
 // Named arguments sent by the current client (PostgREST RPC contract).
 const contracts = {
- bootstrap_first_owner:'p_name p_pin', replace_product_links:'p_product_ids p_links',
+ bootstrap_first_owner:'p_name p_pin', replace_product_links:'p_product_ids p_links', replace_product_fractions:'p_variant_ids p_fractions',
  seed_variant_stock:'p_items', seed_customer_debt:'p_items',
  create_sale:'p_bill_number p_customer_id p_user_id p_discount_amount p_tax_amount p_payment_method p_items p_allow_negative p_tax_mode p_expected_total p_sold_at',
  process_return:'p_bill_id p_items p_full_return p_return_ref p_at',

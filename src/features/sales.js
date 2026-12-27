@@ -86,13 +86,13 @@ async function submitSale() {
     renderCart(); renderSaleProducts(); showCart(false);
     if (method === 'CREDIT') updateCustomerSelect();
     $('sale-note').textContent = 'บันทึกในเครื่องแล้ว กำลังส่งข้อมูลขึ้นเซิร์ฟเวอร์';
+    printReceipt(bill, receivedAmount);
     await safeSync();
     const status = await syncStatus();
     $('sale-note').textContent = status.failed ? `บันทึกในเครื่องแล้ว · ซิงก์ไม่สำเร็จ ${status.failed} รายการ` : status.pending ? `บันทึกในเครื่องแล้ว · รอซิงก์ ${status.pending} รายการ` : 'บันทึกและซิงก์เรียบร้อย';
     $('cash-received').value = '';
     notify(status.failed ? 'บันทึกการขายแล้ว แต่มีรายการซิงก์ไม่สำเร็จ' : 'บันทึกการขายเรียบร้อย');
     playSoundEffect('success', state.settings.soundEnabled);
-    printReceipt(bill, receivedAmount);
   } finally {
     saleSubmitting = false;
     $('sale-submit').disabled = false;
