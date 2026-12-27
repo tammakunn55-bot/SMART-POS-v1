@@ -1,4 +1,4 @@
-import { serializeBackup, serializeBackupInWorker } from './backup-serialize.js';
+import { prepareBackupFile } from './backup-stream.js';
 // สำรองและกู้คืนข้อมูล
 // รับสิ่งที่ต้องใช้ผ่านพารามิเตอร์ (dependency injection) ไม่อ้างตัวแปรของ app.js โดยตรง
 export function createBackup({ $, TABLES, bumpDataVersion, getProductGroups, productManagement, queueAdd, queueClear, queueList, refreshReportsIfVisible, renderCart, renderCategories, renderCustomers, renderSettings, renderSaleProducts, safeSync, saveProductGroups, saveState, state, todayKey }) {
@@ -16,7 +16,9 @@ function saveReadyBackup() {
   readyBackup = null;
   const button = $('backup-data');
   if (button) button.textContent = 'สำรองข้อมูล';
-  setTimeout(() => URL.revokeObjectURL(old.url), 120000);
+  // Keep the file available while the browser handles the download.
+  // Do not delete a disk-backed file immediately after clicking.
+  setTimeout(() => { URL.revokeObjectURL(old.url); old.cleanup?.(); }, 600000);
 }
 async function downloadBackup() {
   if (backupBusy) return;
@@ -33,10 +35,8 @@ async function downloadBackup() {
     const progress = count => {
       if (button) button.textContent = `กำลังสำรอง… ${count} รายการ`;
     };
-    const blob = typeof Worker !== 'undefined'
-      ? await serializeBackupInWorker(payload, progress)
-      : await serializeBackup(payload, progress);
-    readyBackup = { url:URL.createObjectURL(blob), name:`SMART-POS-backup-${todayKey()}.json` };
+    const prepared = await prepareBackupFile(payload, progress);
+    readyBackup = { url:URL.createObjectURL(prepared.file), cleanup:prepared.cleanup, name:`SMART-POS-backup-${todayKey()}.json` };
     if (button) button.textContent = 'ดาวน์โหลดไฟล์สำรอง';
   } catch (error) {
     if (button) button.textContent = original;

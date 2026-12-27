@@ -1,7 +1,7 @@
 // ระบบจัดการสินค้าและหมวดหมู่สินค้า
 import { showError } from '../services/error-log.js';
 import { captureState } from '../data/state-rollback.js';
-import { inspectProductQuality, severityOf, TYPE_LABELS, findingsToCsv, splitExistingNames, normalizeName } from './product-health.js';
+import { splitExistingNames, normalizeName } from './product-names.js';
 import { TABLE_COLUMNS as PRODUCT_COLUMNS, cellHtml, rowNotes, applyCellEdit } from './product-table.js';
 
 
@@ -103,109 +103,6 @@ export function calculateSellingPrice(cost, profitPercent) {
   if (!Number.isFinite(costValue) || costValue < 0) throw new Error('ราคาทุนต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป');
   if (!Number.isFinite(profitValue) || profitValue < 0) throw new Error('กำไรต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป');
   return Math.round((costValue * (1 + profitValue / 100)) * 100) / 100;
-}
-
-export function inspectProductHealth(products = []) {
-  const findings = [];
-  const productCodes = new Map();
-  const barcodes = new Map();
-  const add = (type, product, variant, detail, fractionId = '') => findings.push({
-    type,
-    productId:product?.id || '',
-    variantId:variant?.id || '',
-    fractionId,
-    productName:String(product?.name || '').trim() || 'สินค้าไม่มีชื่อ',
-    detail
-  });
-  const recordUnique = (map, value, entry) => {
-    const key = String(value || '').trim().toLocaleLowerCase('th');
-    if (!key) return;
-    const matches = map.get(key) || [];
-    matches.push(entry);
-    map.set(key, matches);
-  };
-
-  if (!Array.isArray(products)) return [{ type:'product-list', productId:'', variantId:'', fractionId:'', productName:'ข้อมูลสินค้า', detail:'รายการสินค้าต้องเป็นชุดข้อมูลที่ถูกต้อง' }];
-  for (const product of products) {
-    if (!product || typeof product !== 'object') {
-      add('product-row', null, null, 'รายการสินค้าไม่ถูกต้อง');
-      continue;
-    }
-    if (!String(product.name || '').trim()) add('product-name', product, null, 'ไม่มีชื่อสินค้า');
-    if (product.code) recordUnique(productCodes, product.code, { product, variant:null, label:'รหัสสินค้า' });
-    const variants = Array.isArray(product.variants) ? product.variants : [];
-    if (!variants.length) add('variants', product, null, 'ไม่มีรุ่นหรือหน่วยสินค้า');
-    for (const variant of variants) {
-      if (!variant || typeof variant !== 'object') {
-        add('variant-row', product, null, 'รายการรุ่นสินค้าไม่ถูกต้อง');
-        continue;
-      }
-      if (!String(variant.name || '').trim()) add('variant-name', product, variant, 'ไม่มีชื่อรุ่นหรือหน่วย');
-      for (const [field, label] of [['price','ราคาขาย'],['costPrice','ราคาทุน'],['stock','สต็อก']]) {
-        const value = Number(variant[field]);
-        if (variant[field] == null || String(variant[field]).trim() === '' || !Number.isFinite(value) || value < 0) {
-          add(`variant-${field}`, product, variant, `${label} ต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป`);
-        }
-      }
-      if (variant.barcode) recordUnique(barcodes, variant.barcode, { product, variant, fractionId:'', label:'บาร์โค้ดรุ่น', value:variant.barcode });
-      if (variant.sku) recordUnique(barcodes, variant.sku, { product, variant, fractionId:'', label:'SKU', value:variant.sku });
-      const fractions = Array.isArray(variant.fractions) ? variant.fractions : [];
-      if (variant.fractions != null && !Array.isArray(variant.fractions)) add('fraction-list', product, variant, 'รายการหน่วยย่อยไม่ถูกต้อง');
-      const fractionNames = new Map();
-      for (const fraction of fractions) {
-        if (!fraction || typeof fraction !== 'object') {
-          add('fraction-row', product, variant, 'รายการหน่วยย่อยไม่ถูกต้อง');
-          continue;
-        }
-        if (!String(fraction.name || '').trim()) add('fraction-name', product, variant, 'ไม่มีชื่อหน่วยย่อย', fraction.id);
-        const nameKey = String(fraction.name || '').trim().toLocaleLowerCase('th');
-        if (nameKey) {
-          const matches = fractionNames.get(nameKey) || [];
-          matches.push(fraction);
-          fractionNames.set(nameKey, matches);
-        }
-        const ratio = Number(fraction.ratio);
-        if (!Number.isFinite(ratio) || ratio <= 0) add('fraction-ratio', product, variant, 'อัตราส่วนหน่วยย่อยต้องมากกว่า 0', fraction.id);
-        const price = Number(fraction.price);
-        if (fraction.price == null || String(fraction.price).trim() === '' || !Number.isFinite(price) || price < 0) {
-          add('fraction-price', product, variant, 'ราคาขายหน่วยย่อยไม่ถูกต้อง', fraction.id);
-        }
-        if (fraction.barcode) recordUnique(barcodes, fraction.barcode, { product, variant, fractionId:fraction.id, label:'บาร์โค้ดหน่วยย่อย', value:fraction.barcode });
-      }
-      for (const matches of fractionNames.values()) if (matches.length > 1) {
-        for (const fraction of matches) add('fraction-name-duplicate', product, variant, `ชื่อหน่วยย่อยซ้ำ: ${String(fraction.name).trim()}`, fraction.id);
-      }
-    }
-  }
-
-  for (const matches of productCodes.values()) if (matches.length > 1) {
-    for (const match of matches) add('product-code-duplicate', match.product, null, `รหัสสินค้าซ้ำ: ${String(match.product.code).trim()}`);
-  }
-  for (const matches of barcodes.values()) if (matches.length > 1) {
-    for (const match of matches) add('barcode-duplicate', match.product, match.variant, `${match.label} ซ้ำ: ${String(match.value).trim()}`, match.fractionId);
-  }
-  return findings;
-}
-
-export function repairProductWhitespace(products = []) {
-  const touched = [];
-  let repaired = 0;
-  for (const product of products) {
-    if (!product || typeof product !== 'object') continue;
-    let changed = false;
-    const trimIfPresent = (entity, field) => {
-      const value = String(entity[field] ?? '');
-      if (value && value !== value.trim()) { entity[field] = value.trim(); changed = true; repaired++; }
-    };
-    trimIfPresent(product, 'name');
-    for (const variant of product.variants || []) {
-      if (!variant || typeof variant !== 'object') continue;
-      trimIfPresent(variant, 'name');
-      for (const fraction of variant.fractions || []) if (fraction && typeof fraction === 'object') trimIfPresent(fraction, 'name');
-    }
-    if (changed) { product.dirty = true; product.editRev = (product.editRev || 0) + 1; touched.push(product); }
-  }
-  return { touched, repaired };
 }
 
 export function createProducts({
@@ -595,7 +492,7 @@ export function createProducts({
     } else if (data.editProduct) editProduct(data.editProduct, data.editVariant);
     else if (data.addVariant) addMissingVariant(data.addVariant);
     else if (data.adjustStock) await adjustStock(data.adjustStock);
-    else if (data.deleteProduct) await deleteProductPermanently(data.deleteProduct, { fromHealth:false });
+    else if (data.deleteProduct) await deleteProductPermanently(data.deleteProduct);
     else if (data.toggleVariant) {
       const { product, variant } = findVariant(data.toggleVariant);
       if (!product) return;
@@ -676,13 +573,13 @@ export function createProducts({
     });
   }
 
-  async function deleteProductPermanently(productId, { fromHealth = true } = {}) {
+  async function deleteProductPermanently(productId) {
     const index = state.products.findIndex(item => item.id === productId);
     if (index < 0) return;
     const product = state.products[index];
     if (!confirm(`ลบสินค้า "${product.name || 'ไม่มีชื่อ'}" ออกจากเครื่องและฐานข้อมูลจริงหรือไม่? การลบย้อนกลับไม่ได้ แต่ประวัติการขาย/รับสินค้าจะยังคงอยู่`)) return;
 
-    const operation = { type:'delete-entity', args:{ p_kind:'product-permanent', p_id:product.id, p_note:'ลบสินค้าจริงจากระบบตรวจสุขภาพข้อมูล' } };
+    const operation = { type:'delete-entity', args:{ p_kind:'product-permanent', p_id:product.id, p_note:'ลบสินค้าจากหน้าจัดการสินค้า' } };
     state.products.splice(index, 1);
     try {
       const queued = await commitOperationState(operation, { del:{ products:[product.id] }, meta:false });
@@ -697,73 +594,11 @@ export function createProducts({
     renderProducts();
     renderSaleProducts();
     await safeSync();
-    if (fromHealth) showProductHealth();
 
     const queued = (await listQueuedOperations()).find(item => item.id === operation.id);
     if (queued?.status === 'failed') alert(`ลบสินค้าออกจากเครื่องแล้ว แต่ฐานข้อมูลปฏิเสธการลบ: ${queued.lastError || 'กรุณาตรวจสอบรายการซิงก์ที่ผิดพลาด'}`);
     else if (queued) alert('ลบสินค้าออกจากเครื่องแล้ว รอซิงก์เพื่อลบออกจากฐานข้อมูลจริง');
     else alert('ลบสินค้าออกจากเครื่องและฐานข้อมูลจริงแล้ว');
-  }
-
-  // Read-only diagnostics: never merge, delete or rewrite stock from a health scan.
-  let healthFilter = '';
-  let healthPage = 0;
-  let healthSnapshot = null;
-  const HEALTH_LIMIT = 40;
-  const healthLabels = {
-    'variants':'ไม่มีรุ่นสินค้า', 'variant-row':'ข้อมูลรุ่นไม่ถูกต้อง',
-    'variant-name':'ไม่มีชื่อรุ่น', 'variant-price':'ราคาขายไม่ถูกต้อง', 'variant-costPrice':'ต้นทุนไม่ถูกต้อง',
-    'variant-stock':'สต็อกไม่ถูกต้อง', 'fraction-list':'รายการหน่วยย่อยผิดรูปแบบ', 'fraction-row':'หน่วยย่อยผิดรูปแบบ',
-    'fraction-name':'ไม่มีชื่อหน่วยย่อย', 'fraction-ratio':'อัตราส่วนหน่วยย่อยผิด', 'fraction-price':'ราคาหน่วยย่อยผิด',
-    'fraction-name-duplicate':'ชื่อหน่วยย่อยซ้ำ', 'barcode-duplicate':'บาร์โค้ด / SKU ซ้ำ',
-    'product-code-duplicate':'รหัสสินค้าซ้ำ', 'product-name':'ไม่มีชื่อสินค้า', 'name-encoding':'ตัวอักษรเสีย',
-    'product-name-duplicate':'ชื่อคล้ายกัน', 'price-zero':'ราคาขายเป็นศูนย์', 'price-below-cost':'ขายต่ำกว่าทุน',
-    'cost-zero':'ต้นทุนเป็นศูนย์', 'variant-name-duplicate':'ชื่อรุ่นซ้ำ', 'product-row':'ข้อมูลสินค้าไม่ถูกต้อง', 'product-list':'รายการสินค้าไม่ถูกต้อง'
-  };
-  async function showProductHealth() {
-    if (!healthSnapshot) {
-      const active = state.products.filter(p => p && p.active !== false).map(p => ({ ...p, variants:Array.isArray(p.variants) ? p.variants.filter(v => !v || v.active !== false) : p.variants }));
-      healthSnapshot = { active, findings:[...inspectProductHealth(active), ...inspectProductQuality(active).filter(f => f.type !== 'no-active-variant')] };
-    }
-    const { active, findings } = healthSnapshot;
-    const counts = new Map();
-    for (const f of findings) counts.set(f.type, (counts.get(f.type) || 0) + 1);
-    if (healthFilter && !counts.has(healthFilter)) { healthFilter = ''; healthPage = 0; }
-    const errors = findings.filter(f => severityOf(f.type) === 'error').length;
-    const failedSync = (await listQueuedOperations()).filter(item => item.status === 'failed').length;
-    const shown = findings.filter(f => !healthFilter || f.type === healthFilter);
-    const pages = Math.max(1, Math.ceil(shown.length / HEALTH_LIMIT));
-    healthPage = Math.min(healthPage, pages - 1);
-    const visible = shown.slice(healthPage * HEALTH_LIMIT, (healthPage + 1) * HEALTH_LIMIT);
-    const chips = [['', `ทั้งหมด (${findings.length})`], ...[...counts].map(([type,n]) => [type, `${healthLabels[type] || TYPE_LABELS[type] || type} (${n})`])]
-      .map(([type,label]) => `<button type="button" class="chip ${healthFilter === type ? 'active' : ''}" data-health-filter="${esc(type)}">${esc(label)}</button>`).join('');
-    const root = $('modal-root');
-    root.innerHTML = `<div class="modal"><div class="modal-box stack health-panel"><div class="row between"><h2>สุขภาพข้อมูลสินค้า</h2><button class="btn" id="health-close">ปิด</button></div>
-      <p class="muted">ตรวจข้อมูลสินค้าเปิดขายในเครื่องนี้เท่านั้น ไม่แก้ไขหรือลบข้อมูลอัตโนมัติ ชื่อซ้ำไม่จำเป็นต้องเป็นสินค้าเดียวกัน</p>
-      <div class="health-summary"><div><b>${active.length}</b><span>สินค้าเปิดขาย</span></div><div><b>${errors}</b><span>ข้อมูลผิดรูปแบบ</span></div><div><b>${findings.length-errors}</b><span>ควรตรวจสอบ</span></div></div>
-      ${failedSync ? `<div class="notice error">มีคิวซิงก์ล้มเหลว ${failedSync} รายการ ผลตรวจอาจไม่ตรงกับเซิร์ฟเวอร์</div>` : ''}
-      <div class="row health-actions"><button class="btn" id="health-rescan">ตรวจใหม่</button><button class="btn" id="health-export" ${findings.length ? '' : 'disabled'}>ส่งออกรายงาน CSV</button></div>
-      <div class="health-filters">${chips}</div><div id="health-result-list" class="health-results"></div>
-      <div class="row between"><button class="btn small" id="health-prev" ${healthPage ? '' : 'disabled'}>ก่อนหน้า</button><span class="muted">หน้า ${healthPage+1}/${pages} · ${shown.length} ข้อ</span><button class="btn small" id="health-next" ${healthPage+1<pages ? '' : 'disabled'}>ถัดไป</button></div></div></div>`;
-    $('health-close').onclick = () => { root.innerHTML = ''; healthPage = 0; healthSnapshot = null; };
-    $('health-rescan').onclick = () => { healthSnapshot = null; healthPage = 0; showProductHealth().catch(showError); };
-    $('health-prev').onclick = () => { healthPage--; showProductHealth().catch(showError); };
-    $('health-next').onclick = () => { healthPage++; showProductHealth().catch(showError); };
-    $('health-export').onclick = () => {
-      const url = URL.createObjectURL(new Blob([findingsToCsv(findings)], {type:'text/csv;charset=utf-8'}));
-      const a = document.createElement('a'); a.href = url; a.download = 'SMART-POS-health-report.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-    };
-    root.querySelectorAll('[data-health-filter]').forEach(b => b.onclick = () => { healthFilter = b.dataset.healthFilter; healthPage = 0; showProductHealth().catch(showError); });
-    const list = $('health-result-list');
-    list.innerHTML = visible.map((f,i) => `<div class="health-item"><div><b>${esc(f.productName)}</b><div class="muted">${esc(f.detail)}</div><small>${esc(healthLabels[f.type] || TYPE_LABELS[f.type] || f.type)} · ${severityOf(f.type)==='error' ? 'ผิดรูปแบบ' : 'ควรตรวจ'}</small></div>${f.productId ? `<button class="btn small" data-health-edit="${i}">เปิดสินค้า</button>` : ''}</div>`).join('') || '<div class="empty">ไม่พบรายการในตัวกรองนี้</div>';
-    list.querySelectorAll('[data-health-edit]').forEach(b => b.onclick = () => {
-      const f = visible[Number(b.dataset.healthEdit)];
-      const p = state.products.find(p => p.id === f.productId);
-      if (!p) return;
-      if (!p.variants?.length) { root.innerHTML = ''; addMissingVariant(p.id); }
-      else if (f.type === 'variant-stock' && f.variantId) { root.innerHTML = ''; adjustStock(f.variantId).catch(showError); }
-      else { root.innerHTML = ''; editProduct(p.id, f.variantId, f.fractionId); }
-    });
   }
 
   function editProduct(id, variantId, fractionId = '') {
@@ -1016,7 +851,6 @@ export function createProducts({
     $('bulk-clear').onclick = () => { picked.clear(); renderProducts(); };
     document.querySelectorAll('[data-bulk]').forEach(button => button.onclick = () => openBulk(button.dataset.bulk).catch(error => showError(error)));
     $('product-add').onclick = addProductDialog;
-    $('product-health-check').onclick = () => { healthFilter = ''; healthPage = 0; healthSnapshot = null; showProductHealth().catch(showError); };
     $('product-import').onclick = () => $('product-import-file').click();
     $('product-import-file').onchange = async event => {
       const file = event.target.files?.[0];
@@ -1027,5 +861,5 @@ export function createProducts({
     $('product-export').onclick = exportProductsCsv;
   }
 
-  return { renderProducts, init, addProductDialog, importProductsCsv, showProductHealth };
+  return { renderProducts, init, addProductDialog, importProductsCsv };
 }

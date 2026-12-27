@@ -37,12 +37,7 @@
     #page-products td:last-child .product-row-actions{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:145px}
     .product-more{position:relative}.product-more summary{list-style:none;cursor:pointer}.product-more summary::-webkit-details-marker{display:none}
     .product-more[open]>div{display:grid;gap:5px;padding:6px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px}
-    .health-panel{width:min(850px,100%)}.health-panel h2{margin:0;font-size:21px}
-    .health-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.health-summary>div{background:#f1f5f9;border-radius:12px;padding:12px;display:grid;gap:3px}
-    .health-summary b{font-size:23px;color:#1e3a8a}.health-summary span{font-size:12px;color:#475569}
-    .health-filters,.health-actions{display:flex;flex-wrap:wrap;gap:6px}.health-filters{max-height:100px;overflow:auto}
-    .health-results{display:grid;gap:7px;max-height:40vh;overflow:auto}.health-item{display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid #e2e8f0;border-radius:10px;padding:10px;background:#fff}.health-item small{color:#64748b}
-    @media(max-width:600px){.health-summary>div{padding:7px}.health-summary span{font-size:11px}.health-item{align-items:flex-start}.health-panel{padding:12px}#page-products .table-wrap{max-height:60vh}}
+    @media(max-width:600px){#page-products .table-wrap{max-height:60vh}}
   </style>
   <link rel="stylesheet" href="src/styles/sale.css">
 <style>
@@ -156,7 +151,7 @@
         <div class="section-head"><h1>วิเคราะห์และจัดการข้อมูล</h1></div>
         <div class="stack">
           <div class="card stack"><b>แจ้งเตือนข้อผิดพลาด</b><div id="error-center" class="stack"></div><div class="row"><button class="btn grow" id="error-sync">จัดการรายการซิงก์</button><button class="btn grow" id="error-clear">ล้างประวัติ</button></div></div>
-          <div class="card stack"><b>ข้อมูลสินค้า</b><div class="row" style="flex-wrap:wrap"><button class="btn" id="product-import">นำเข้า CSV</button><button class="btn" id="product-export">ส่งออก CSV</button><button class="btn green" id="image-import">🖼 นำเข้ารูป</button><button class="btn" id="product-health-check">ตรวจข้อมูลสินค้า</button></div><input id="product-import-file" type="file" accept=".csv,text/csv" hidden><input id="image-import-file" type="file" multiple accept=".zip,image/*" hidden></div>
+          <div class="card stack"><b>ข้อมูลสินค้า</b><div class="row" style="flex-wrap:wrap"><button class="btn" id="product-import">นำเข้า CSV</button><button class="btn" id="product-export">ส่งออก CSV</button><button class="btn green" id="image-import">🖼 นำเข้ารูป</button></div><input id="product-import-file" type="file" accept=".csv,text/csv" hidden><input id="image-import-file" type="file" multiple accept=".zip,image/*" hidden></div>
           <div class="card stack"><b>หมวดหมู่สินค้า</b><div class="row"><input id="category-name" class="field grow" placeholder="ชื่อหมวดหมู่"><select id="category-parent" class="field"><option value="">หมวดหมู่หลัก</option></select><button class="btn" id="category-add">เพิ่ม</button></div><div id="category-list" class="stack"></div></div>
         </div>
       </section>
