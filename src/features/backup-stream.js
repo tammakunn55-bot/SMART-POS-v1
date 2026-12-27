@@ -36,65 +36,36 @@ export async function* backupChunks(payload, progress = () => {}) {
   progress(count);
 }
 
-export async function prepareBackupFile(payload, progress = () => {}, storage = globalThis.navigator?.storage) {
-  const yieldUI = () => new Promise(resolve => setTimeout(resolve, 0));
-  // OPFS keeps the output on disk rather than retaining a full JSON string/Blob.
-  let directory = null;
-  if (storage?.getDirectory) {
-    try { directory = await storage.getDirectory(); } catch { /* use bounded fallback */ }
-  }
-  if (directory) {
-    // Remove only stale temporary exports from this app, never database stores.
-    try {
-      for await (const [entryName] of directory.entries()) {
-        const match = /^smartpos-backup-temp-(\d+)-[a-z0-9]+\.json$/.exec(entryName);
-        if (match && Date.now() - Number(match[1]) > 86400000) {
-          try { await directory.removeEntry(entryName); } catch {}
-        }
+// Portable fallback: each part is a separate small binary download. No OPFS or
+// whole-backup Blob is required. Parts are raw consecutive UTF-8 JSON bytes.
+export async function* backupParts(payload, progress = () => {}, partSize = 2 * 1024 * 1024) {
+  const encoder = new TextEncoder();
+  let pieces = [], size = 0, steps = 0;
+  for await (const chunk of backupChunks(payload, progress)) {
+    const bytes = encoder.encode(chunk);
+    for (let offset = 0; offset < bytes.length;) {
+      const n = Math.min(partSize - size, bytes.length - offset);
+      pieces.push(bytes.slice(offset, offset + n)); size += n; offset += n;
+      if (size === partSize) {
+        yield { file:new Blob(pieces, {type:'application/octet-stream'}), last:false };
+        pieces = []; size = 0;
       }
-    } catch { /* directory enumeration is optional */ }
-    const name = 'smartpos-backup-temp-' + Date.now() + '-' + Math.random().toString(36).slice(2) + '.json';
-    let writer;
-    try {
-      const handle = await directory.getFileHandle(name, { create: true });
-      // Some Safari versions expose OPFS but not writable file streams.
-      // Fall back before serializing; never treat a partial disk write as a backup.
-      if (typeof handle.createWritable !== 'function') {
-        try { await directory.removeEntry(name); } catch {}
-        return await prepareMemoryBackup(payload, progress);
-      }
-      writer = await handle.createWritable();
-      let buffer = '', steps = 0;
-      for await (const chunk of backupChunks(payload, progress)) {
-        buffer += chunk;
-        if (buffer.length >= 65536) { await writer.write(buffer); buffer = ''; await yieldUI(); }
-        else if (++steps % 200 === 0) await yieldUI();
-      }
-      if (buffer) await writer.write(buffer);
-      await writer.close(); writer = null;
-      const file = await handle.getFile();
-      return { file, cleanup: () => directory.removeEntry(name).catch(() => {}) };
-    } catch (error) {
-      if (writer) { try { await writer.abort(); } catch {} }
-      try { await directory.removeEntry(name); } catch {}
-      throw new Error('เตรียมไฟล์สำรองไม่สำเร็จ: ' + (error?.message || error));
     }
+    if (++steps % 200 === 0) await new Promise(resolve => setTimeout(resolve, 0));
   }
-  return await prepareMemoryBackup(payload, progress);
+  yield { file:new Blob(pieces, {type:'application/octet-stream'}), last:true };
 }
 
-// Bounded fallback for browsers with no writable OPFS support.
-async function prepareMemoryBackup(payload, progress) {
-  const parts = []; let bytes = 0, buffer = '', steps = 0;
-  const limit = 8 * 1024 * 1024;
-  const encoder = new TextEncoder();
-  for await (const chunk of backupChunks(payload, progress)) {
-    bytes += encoder.encode(chunk).byteLength;
-    if (bytes > limit) throw new Error('เบราว์เซอร์นี้ไม่รองรับการสำรองแบบไฟล์ชั่วคราว และข้อมูลเกิน 8 MB จึงหยุดเพื่อป้องกันเครื่องค้าง ข้อมูลเดิมไม่ถูกลบ');
-    buffer += chunk;
-    if (buffer.length >= 65536) { parts.push(buffer); buffer = ''; }
-    if (++steps % 200 === 0) await yieldUI();
-  }
-  if (buffer) parts.push(buffer);
-  return { file: new Blob(parts, { type:'application/json' }), cleanup: () => {} };
+// Only accept a complete, contiguous set from one export. JSON validation follows
+// before restore. A single legacy JSON backup remains supported.
+export async function joinBackupParts(files) {
+  if (files.length === 1 && files[0].name.endsWith('.json')) return files[0];
+  const parts = files.map(file => {
+    const m = /^SMART-POS-(.+)-part-(\d+)(-end)?\.part$/.exec(file.name);
+    if (!m) throw new Error('ชื่อไฟล์สำรองไม่ถูกต้อง');
+    return { file, group:m[1], index:Number(m[2]), last:!!m[3] };
+  }).sort((a,b) => a.index-b.index);
+  if (!parts.length || parts.some((p,i) => p.group !== parts[0].group || p.index !== i+1 || p.last !== (i === parts.length-1)))
+    throw new Error('ไฟล์สำรองไม่ครบชุด หรือมีไฟล์ซ้ำ กรุณาเลือกทุกส่วนของชุดเดียวกัน');
+  return new Blob(parts.map(p => p.file), {type:'application/json'});
 }

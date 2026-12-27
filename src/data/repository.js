@@ -9,7 +9,7 @@ const LEGACY_STATE_KEY = 'app-state-v1';
 // ค่าเล็ก ๆ ที่เก็บรวมใน store "meta" (ตะกร้า, ตั้งค่า, เคอร์เซอร์การดึงข้อมูล ฯลฯ)
 const META_KEYS = [
   'storeName', 'storeAddress', 'promptPayId', 'ownerId', 'ownerName', 'settings',
-  'lastPulledAt', 'pullCursors', 'reportCache', 'cart', 'heldBills', 'pendingReturns', 'syncPaused', 'cancelledOps', 'ownerPinHash'
+  'lastPulledAt', 'pullCursors', 'reportCache', 'cart', 'heldBills', 'pendingReturns'
 ];
 
 const emptyState = () => ({
@@ -18,7 +18,7 @@ const emptyState = () => ({
   bills: [], salesHistory: [], pendingReturns: [], cashEntries: [], purchaseHistory: [], payables: [],
   cart: [], heldBills: [],
   settings: { preventNegativeStock: false },
-  lastPulledAt: null, pullCursors: {}, reportCache: null, syncPaused: false, cancelledOps: [], ownerPinHash: ''
+  lastPulledAt: null, pullCursors: {}, reportCache: null
 });
 
 const state = emptyState();

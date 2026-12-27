@@ -15,15 +15,10 @@ test('sale uses idempotency, locks and fractional stock', () => {
   assert.match(sale,/insert into applied_operations\(op_ref\)/);
   assert.match(sale,/on conflict \(op_ref\) do nothing/);
   assert.match(sale,/order by id for update/);
-  assert.match(sale,/สต็อกติดลบ/);
+  assert.match(sale,/stock_quantity >= v_qty \/ v_ratio/);
 });
-test('credit sale locks customer and flags an exceeded limit', () => {
-  assert.match(sale,/where id = p_customer_id for update/);
+test('credit sale locks customer and enforces limit', () => {
+  assert.match(sale,/is_active for update/);
   assert.match(sale,/debt \+ v_total > credit_limit/);
   assert.match(sale,/update customers set debt = debt \+ v_total/);
-});
-
-test('a sale that already happened is flagged, never rejected for stock or credit', () => {
-  assert.doesNotMatch(sql, /raise exception 'สต็อกไม่เพียงพอ/);
-  assert.doesNotMatch(sql, /raise exception 'วงเงินเครดิตไม่เพียงพอ/);
 });

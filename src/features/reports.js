@@ -1,7 +1,7 @@
 // ระบบรายงานยอดขายและข้อมูลสรุปของร้าน
 export function createReportsFeature({ $, esc, money, todayKey, state, queueList, saveState, getSupabase, isVisible }) {
   const historyPageSize = 50;
-  const historySelect = 'id,bill_number,total,subtotal,discount_amount,payment_method,created_at,status,review_note,customer_id,bill_items(id,product_id,variant_id,fraction_id,item_name,quantity,unit_price,returned_quantity)';
+  const historySelect = 'id,bill_number,total,subtotal,discount_amount,payment_method,created_at,status,customer_id,bill_items(id,product_id,variant_id,fraction_id,item_name,quantity,unit_price,returned_quantity)';
   let historyCursor = null;
   let historyHasMore = false;
   let reportRequest = 0;
@@ -15,7 +15,7 @@ export function createReportsFeature({ $, esc, money, todayKey, state, queueList
 
   function renderHistory() {
     const history = state.salesHistory;
-    $('sales-history').innerHTML = history.length ? history.map(bill => `<tr><td>${esc(bill.bill_number)}<div class="muted">${new Date(bill.created_at).toLocaleString('th-TH')}</div></td><td>${money(bill.total)}</td><td>${esc(bill.payment_method)}</td><td>${esc(bill.status)}${bill.review_note ? `<div class="notice error">ตรวจสอบ: ${esc(bill.review_note)}</div>` : ''}</td><td><button class="btn small" data-return-bill="${esc(bill.id)}" ${Date.now() - new Date(bill.created_at) > 3 * 86400000 || bill.status === 'REFUNDED' || !(bill.bill_items || []).some(item => item.id && Number(item.returned_quantity || 0) < Number(item.quantity || 0)) ? 'disabled' : ''}>คืนสินค้า</button></td></tr>`).join('') : '<tr><td colspan="5" class="empty">ยังไม่มีประวัติบิลที่บันทึกในเครื่องนี้</td></tr>';
+    $('sales-history').innerHTML = history.length ? history.map(bill => `<tr><td>${esc(bill.bill_number)}<div class="muted">${new Date(bill.created_at).toLocaleString('th-TH')}</div></td><td>${money(bill.total)}</td><td>${esc(bill.payment_method)}</td><td>${esc(bill.status)}</td><td><button class="btn small" data-return-bill="${esc(bill.id)}" ${Date.now() - new Date(bill.created_at) > 3 * 86400000 || bill.status === 'REFUNDED' || !(bill.bill_items || []).some(item => item.id && Number(item.returned_quantity || 0) < Number(item.quantity || 0)) ? 'disabled' : ''}>คืนสินค้า</button></td></tr>`).join('') : '<tr><td colspan="5" class="empty">ยังไม่มีประวัติบิลที่บันทึกในเครื่องนี้</td></tr>';
     $('history-more').classList.toggle('hidden', !historyHasMore || !navigator.onLine);
   }
 

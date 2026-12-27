@@ -107,7 +107,7 @@ export function calculateSellingPrice(cost, profitPercent) {
 
 export function createProducts({
   $, esc, money, newId, roundMoney, debounce, state, addProduct, addCategory,
-  requirePin, saveState, bumpDataVersion, commitOperationState, listQueuedOperations,
+  saveState, bumpDataVersion, commitOperationState, listQueuedOperations,
   safeSync, refreshFromServer, renderCategories,
   renderSettings, renderSaleProducts, modalForm, getVariantRows
 }) {
@@ -578,7 +578,6 @@ export function createProducts({
     if (index < 0) return;
     const product = state.products[index];
     if (!confirm(`ลบสินค้า "${product.name || 'ไม่มีชื่อ'}" ออกจากเครื่องและฐานข้อมูลจริงหรือไม่? การลบย้อนกลับไม่ได้ แต่ประวัติการขาย/รับสินค้าจะยังคงอยู่`)) return;
-    if (!await requirePin(state, 'ลบสินค้าถาวร')) return;
 
     const operation = { type:'delete-entity', args:{ p_kind:'product-permanent', p_id:product.id, p_note:'ลบสินค้าจากหน้าจัดการสินค้า' } };
     state.products.splice(index, 1);
@@ -862,5 +861,5 @@ export function createProducts({
     $('product-export').onclick = exportProductsCsv;
   }
 
-  return { renderProducts, init, addProductDialog, importProductsCsv };
+  return { renderProducts, init, addProductDialog, importProductsCsv, editProduct, addMissingVariant };
 }
