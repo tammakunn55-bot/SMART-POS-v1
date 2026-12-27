@@ -77,7 +77,9 @@ export async function prepareBackupFile(payload, progress = () => {}, storage = 
     } catch (error) {
       if (writer) { try { await writer.abort(); } catch {} }
       try { await directory.removeEntry(name); } catch {}
-      throw new Error('เตรียมไฟล์สำรองไม่สำเร็จ: ' + (error?.message || error));
+      // OPFS may exist but be unusable in Safari. Restart from the original
+      // payload, never return a partial file.
+      return await prepareMemoryBackup(payload, progress);
     }
   }
   return await prepareMemoryBackup(payload, progress);
@@ -85,6 +87,7 @@ export async function prepareBackupFile(payload, progress = () => {}, storage = 
 
 // Bounded fallback for browsers with no writable OPFS support.
 async function prepareMemoryBackup(payload, progress) {
+  const yieldUI = () => new Promise(resolve => setTimeout(resolve, 0));
   const parts = []; let bytes = 0, buffer = '', steps = 0;
   const limit = 8 * 1024 * 1024;
   const encoder = new TextEncoder();
