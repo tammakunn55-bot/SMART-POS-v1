@@ -17,3 +17,9 @@ test('bounded fallback preserves backup',async()=>{
  const result=await prepareBackupFile(payload,()=>{},{});
  assert.deepEqual(JSON.parse(await result.file.text()),payload);
 });
+test('Safari OPFS handle without createWritable falls back safely',async()=>{
+ let removed=false;
+ const dir={getFileHandle:async()=>({getFile:async()=>{throw Error('unexpected')}}),removeEntry:async()=>{removed=true}};
+ const result=await prepareBackupFile(payload,()=>{},{getDirectory:async()=>dir});
+ assert.ok(removed); assert.deepEqual(JSON.parse(await result.file.text()),payload);
+});

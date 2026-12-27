@@ -57,6 +57,12 @@ export async function prepareBackupFile(payload, progress = () => {}, storage = 
     let writer;
     try {
       const handle = await directory.getFileHandle(name, { create: true });
+      // Some Safari versions expose OPFS but not writable file streams.
+      // Fall back before serializing; never treat a partial disk write as a backup.
+      if (typeof handle.createWritable !== 'function') {
+        try { await directory.removeEntry(name); } catch {}
+        return await prepareMemoryBackup(payload, progress);
+      }
       writer = await handle.createWritable();
       let buffer = '', steps = 0;
       for await (const chunk of backupChunks(payload, progress)) {
@@ -74,7 +80,11 @@ export async function prepareBackupFile(payload, progress = () => {}, storage = 
       throw new Error('เตรียมไฟล์สำรองไม่สำเร็จ: ' + (error?.message || error));
     }
   }
-  // On browsers without OPFS, limit in-memory exports rather than crash the app.
+  return await prepareMemoryBackup(payload, progress);
+}
+
+// Bounded fallback for browsers with no writable OPFS support.
+async function prepareMemoryBackup(payload, progress) {
   const parts = []; let bytes = 0, buffer = '', steps = 0;
   const limit = 8 * 1024 * 1024;
   const encoder = new TextEncoder();
