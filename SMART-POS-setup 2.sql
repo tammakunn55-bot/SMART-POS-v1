@@ -1,4 +1,4 @@
--- SMART-POS v1.0.0 — ติดตั้งฐานข้อมูล Supabase (schema version 103)
+-- SMART-POS v1.0.0 — ติดตั้งฐานข้อมูล Supabase (schema version 102)
 -- วิธีใช้: Supabase > SQL Editor > วางทั้งไฟล์ > Run
 -- ใช้กับโปรเจกต์ใหม่ (หรือรันซ้ำบนฐานที่ติดตั้งด้วยไฟล์นี้) ไม่ใช่ตัวอัปเกรดฐานข้อมูลรุ่นเก่า
 
@@ -261,7 +261,7 @@ for each row execute function public.clear_product_tombstone();
 
 -- 4) ฟังก์ชันสิทธิ์และเจ้าของร้าน ---------------------------------------
 create or replace function public.pos_schema_version() returns int
-language plpgsql immutable set search_path = public as $$ begin return 103; end $$;
+language plpgsql immutable set search_path = public as $$ begin return 102; end $$;
 
 create or replace function public.is_pos_owner() returns boolean
 language sql stable security definer set search_path = public as
@@ -717,7 +717,7 @@ create policy smart_pos_notes_select on storage.objects for select to authentica
 notify pgrst, 'reload schema';
 commit;
 
--- ตรวจผล: ควรได้ 103 และ 19
+-- ตรวจผล: ควรได้ 102 และ 19
 select public.pos_schema_version() as schema_version,
   (select count(*) from pg_tables where schemaname = 'public' and tablename = any(array[
     'app_users','categories','products','product_variants','product_fractions','product_categories','product_deletions',
