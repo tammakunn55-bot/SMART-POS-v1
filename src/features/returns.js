@@ -1,7 +1,7 @@
 import { requirePin } from './pin.js';
 import { captureState } from '../data/state-rollback.js';
 // คืนสินค้าและคืนเงินจากบิลขาย
-export function createReturns({ state, modalForm, esc, todayKey, getDeviceId, commitOperationState, saveState, reportsFeature, renderSaleProducts, safeSync, refreshFromServer, refreshReportsIfVisible, money }) {
+export function createReturns({ state, modalForm, esc, todayKey, getDeviceId, commitOperationState, saveState, bumpDataVersion, reportsFeature, renderSaleProducts, safeSync, refreshFromServer, refreshReportsIfVisible, money }) {
 async function returnBill(billId) {
   const bill = state.salesHistory.find(row => row.id === billId);
   if (!bill) return;
@@ -38,10 +38,11 @@ async function returnBill(billId) {
       if (variant) { variant.stock = Number(variant.stock || 0) + (item.fraction_id ? item.quantity / Number(fraction?.ratio || 1) : item.quantity); touchedProducts.set(product.id, product); }
       billItem.returned_quantity = Number(billItem.returned_quantity || 0) + item.quantity;
     }
+    if (touchedProducts.size) bumpDataVersion();
     if (items.every(item => Number(item.returned_quantity || 0) >= Number(item.quantity))) bill.status = 'REFUNDED';
     try {
       await commitOperationState({ type:'return', args }, { products:[...touchedProducts.values()], salesHistory:[bill] });
-    } catch (error) { rollback(); throw error; }
+    } catch (error) { rollback(); bumpDataVersion(); throw error; }
     reportsFeature.renderHistory(); renderSaleProducts();
     await safeSync();
     if (bill.payment_method === 'CREDIT') await refreshFromServer({ throttleMs:0 });

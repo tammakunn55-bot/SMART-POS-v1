@@ -36,3 +36,13 @@ test('PWA entry point registers the service worker and loads the app as a module
   assert.match(html, /<script\s+type="module"\s+src="src\/app\.js"/);
   assert.match(app, /navigator\.serviceWorker\.register\('\.\/service-worker\.js'\)/);
 });
+
+test('scanner and ZIP libraries are loaded only when their features are used', () => {
+  const html = read('index.html');
+  const app = read('src/app.js');
+  const imageImport = read('src/services/image-import.js');
+  assert.doesNotMatch(html, /<script[^>]+(?:html5-qrcode|zip-full)/);
+  assert.match(app, /loadExternalScript\('https:\/\/unpkg\.com\/html5-qrcode/);
+  assert.match(imageImport, /if \(window\.zip\) return window\.zip/);
+  assert.match(imageImport, /const zip = hasZip \? await loadZipLibrary\(\) : null/);
+});

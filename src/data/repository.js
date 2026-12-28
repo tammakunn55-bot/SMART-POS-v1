@@ -717,6 +717,7 @@ export async function commitSaleTransaction(draft, operation) {
     const index = state.products.findIndex(row => row.id === changed.id);
     if (index >= 0) state.products[index] = changed;
   }
+  if (draft.products.length) bumpDataVersion();
   for (const changed of draft.customers) {
     const index = state.customers.findIndex(row => row.id === changed.id);
     if (index >= 0) state.customers[index] = changed;

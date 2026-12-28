@@ -17,7 +17,7 @@ import { requirePin } from './pin.js';
 import { validateUniqueSku, validateUniqueBarcode, validateCategoryIds } from './product-validation.js';
 
 export function createProducts({
-  $, esc, money, newId, roundMoney, debounce, state, addProduct, addCategory,
+  $, esc, money, newId, roundMoney, debounce, state, getDataVersion, addProduct, addCategory,
   saveState, bumpDataVersion, commitOperationState, listQueuedOperations,
   safeSync, refreshFromServer, renderCategories,
   renderSettings, renderSaleProducts, modalForm, getVariantRows, getProductGroups, saveProductGroups
@@ -34,6 +34,10 @@ export function createProducts({
   let sortColumn = ['name','code','price','stock','size'].includes(savedSort) ? savedSort : 'name';
   let sortDescending = localStorage.getItem('smart-pos-product-sort-direction') === 'desc';
   const sortCollator = new Intl.Collator('th', { numeric:true, sensitivity:'base' });
+  let filterOptionsSignature = null;
+  let productRowsVersion = null;
+  let productRowsCache = [];
+  let sortedRowsCache = { version:null, column:null, descending:null, rows:[] };
 
   function categoryFields(product = {}) {
     const ids = product.categoryIds || [];
@@ -87,9 +91,14 @@ export function createProducts({
   function renderProductFilterOptions() {
     const groupFilter = $('product-group-filter');
     const categoryFilter = $('product-category-filter');
+    const groups = getProductGroups();
+    const signature = JSON.stringify([
+      groups.map(group => [group.id, group.name]),
+      state.categories.map(category => [category.id, category.name, category.parentId])
+    ]);
+    if (signature === filterOptionsSignature) return;
     const groupValue = groupFilter.value;
     const categoryValue = categoryFilter.value;
-    const groups = getProductGroups();
     groupFilter.innerHTML = '<option value="">ทุกกลุ่ม</option>' + groups.map(category =>
       `<option value="${esc(category.id)}">${esc(category.name)}</option>`
     ).join('');
@@ -98,11 +107,16 @@ export function createProducts({
     ).join('');
     groupFilter.value = groups.some(category => category.id === groupValue) ? groupValue : '';
     categoryFilter.value = state.categories.some(category => category.id === categoryValue) ? categoryValue : '';
+    filterOptionsSignature = signature;
   }
 
   function isMissingPrice(value) {
     const text = String(value ?? '').trim();
     return !text || !Number.isFinite(Number(text)) || Number(text) <= 0;
+  }
+
+  function collectProductRows() {
+    return state.products.flatMap(product => ((product.variants || []).length ? product.variants : [{ id:'', name:'', missing:true }]).map(variant => ({ product, variant })));
   }
 
   function renderColumnOptions() {
@@ -128,7 +142,31 @@ export function createProducts({
     const costFilter = $('product-cost-filter').value;
     const imageFilter = $('product-image-filter').value;
     const groupProductIds = groupId ? new Set(getProductGroups().find(group => group.id === groupId)?.productIds || []) : null;
-    const rows = state.products.flatMap(product => ((product.variants || []).length ? product.variants : [{ id:'', name:'', missing:true }]).map(variant => ({ product, variant }))).filter(({product,variant}) =>
+    const version = getDataVersion?.();
+    if (version != null && version !== productRowsVersion) {
+      productRowsCache = collectProductRows();
+      productRowsVersion = version;
+      sortedRowsCache = { version:null, column:null, descending:null, rows:[] };
+    }
+    const allRows = version == null
+      ? collectProductRows()
+      : productRowsCache;
+    const sortedRows = version != null && sortedRowsCache.version === version &&
+      sortedRowsCache.column === sortColumn && sortedRowsCache.descending === sortDescending
+      ? sortedRowsCache.rows
+      : [...allRows].sort((a, b) => {
+        if (sortColumn === 'size') return (sortDescending ? -1 : 1) * compareBySize(a, b);
+        const getValue = row => sortColumn === 'name' ? row.product.name : sortColumn === 'code' ? row.product.code || row.variant.sku || row.variant.barcode : row.variant[sortColumn];
+        const left = getValue(a), right = getValue(b);
+        const comparison = sortColumn === 'price' || sortColumn === 'stock'
+          ? Number(left || 0) - Number(right || 0)
+          : sortCollator.compare(String(left || ''), String(right || ''));
+        return (sortDescending ? -comparison : comparison);
+      });
+    if (version != null && sortedRows !== sortedRowsCache.rows) {
+      sortedRowsCache = { version, column:sortColumn, descending:sortDescending, rows:sortedRows };
+    }
+    const rows = sortedRows.filter(({product,variant}) =>
       (!statusFilter || (statusFilter === 'active' ? product.active !== false : product.active === false)) &&
       (!query || [product.name,product.code,variant.name,variant.barcode,variant.sku,...(product.tags || [])].some(value => String(value || '').toLocaleLowerCase('th').includes(query))) &&
       (!groupProductIds || groupProductIds.has(product.id)) &&
@@ -137,15 +175,6 @@ export function createProducts({
       (costFilter !== 'missing' || isMissingPrice(variant.costPrice)) &&
       (!imageFilter || (imageFilter === 'has-image' ? !!String(variant.imageUrl || variant.imageLocalData || product.imageUrl || product.imageLocalData || '').trim() : !String(variant.imageUrl || variant.imageLocalData || product.imageUrl || product.imageLocalData || '').trim()))
     );
-    rows.sort((a, b) => {
-      if (sortColumn === 'size') return (sortDescending ? -1 : 1) * compareBySize(a, b);
-      const getValue = row => sortColumn === 'name' ? row.product.name : sortColumn === 'code' ? row.product.code || row.variant.sku || row.variant.barcode : row.variant[sortColumn];
-      const left = getValue(a), right = getValue(b);
-      const comparison = sortColumn === 'price' || sortColumn === 'stock'
-        ? Number(left || 0) - Number(right || 0)
-        : sortCollator.compare(String(left || ''), String(right || ''));
-      return (sortDescending ? -comparison : comparison);
-    });
     const pageSize = Number($('product-page-size').value || 25);
     const pageCount = Math.max(1,Math.ceil(rows.length / pageSize));
     productPage = Math.min(productPage,pageCount);

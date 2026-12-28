@@ -4,22 +4,45 @@ export const nameKey = text => String(text || '').normalize('NFC').replace(/ํ�
   .replace(/[^0-9a-z฀-๿]+/g, '-').replace(/^-|-$/g, '');
 
 const IMAGE = /\.(jpe?g|png|webp)$/i;
+let zipLoadPromise;
+
+async function loadZipLibrary() {
+  if (window.zip) return window.zip;
+  if (!zipLoadPromise) {
+    zipLoadPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/@zip.js/zip.js@2.7.52/dist/zip-full.min.js';
+      script.async = true;
+      script.onload = () => {
+        if (window.zip) resolve(window.zip);
+        else reject(new Error('โหลดตัวอ่าน ZIP ไม่สำเร็จ'));
+      };
+      script.onerror = () => reject(new Error('โหลดตัวอ่าน ZIP ไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ตแล้วลองใหม่'));
+      document.head.append(script);
+    }).catch(error => {
+      zipLoadPromise = null;
+      throw error;
+    });
+  }
+  return zipLoadPromise;
+}
 
 async function listImages(files) {
   const list = [], readers = [];
+  const hasZip = files.some(file => /\.zip$/i.test(file.name));
+  const zip = hasZip ? await loadZipLibrary() : null;
   for (const file of files) {
     if (!/\.zip$/i.test(file.name)) {
       if (IMAGE.test(file.name)) list.push({ name: file.name, read: async () => file });
       continue;
     }
-    if (!window.zip) throw new Error('โหลดตัวอ่าน ZIP ไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ตแล้วเปิดแอปใหม่');
-    const reader = new window.zip.ZipReader(new window.zip.BlobReader(file), { useWebWorkers: false });
+    const reader = new zip.ZipReader(new zip.BlobReader(file), { useWebWorkers: false });
     readers.push(reader);
     for (const entry of await reader.getEntries()) {
       const path = new TextDecoder().decode(entry.rawFilename); // ZIP ชุดนี้เก็บชื่อไทยเป็น UTF-8
       const name = path.split('/').pop();
       if (entry.directory || path.startsWith('__MACOSX') || name.startsWith('.') || !IMAGE.test(name)) continue;
-      list.push({ name, read: () => entry.getData(new window.zip.BlobWriter(/png$/i.test(name) ? 'image/png' : /webp$/i.test(name) ? 'image/webp' : 'image/jpeg')) });
+      list.push({ name, read: () => entry.getData(new zip.BlobWriter(/png$/i.test(name) ? 'image/png' : /webp$/i.test(name) ? 'image/webp' : 'image/jpeg')) });
     }
   }
   return { list, close: () => Promise.all(readers.map(r => r.close())) };

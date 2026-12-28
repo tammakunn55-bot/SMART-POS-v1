@@ -35,6 +35,33 @@ let activePage = 'sale';
 let ownerId = null;
 const debounce = (fn, ms) => { let timer; return (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), ms); }; };
 let toastTimer;
+const externalScriptPromises = new Map();
+
+function loadExternalScript(url, globalName) {
+  if (window[globalName]) return Promise.resolve(window[globalName]);
+  if (externalScriptPromises.has(url)) return externalScriptPromises.get(url);
+  const promise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = url;
+    script.async = true;
+    script.onload = () => {
+      if (window[globalName]) resolve(window[globalName]);
+      else {
+        externalScriptPromises.delete(url);
+        script.remove();
+        reject(new Error(`โหลดไลบรารี ${globalName} ไม่สำเร็จ`));
+      }
+    };
+    script.onerror = () => {
+      externalScriptPromises.delete(url);
+      script.remove();
+      reject(new Error(`โหลดไลบรารี ${globalName} ไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ตแล้วลองใหม่`));
+    };
+    document.head.append(script);
+  });
+  externalScriptPromises.set(url, promise);
+  return promise;
+}
 
 const getProductGroups = readGroups;
 const saveProductGroups = groups => writeGroups(groups, { dirty: true });
@@ -306,6 +333,7 @@ async function openSyncFailureManager() {
         changes.salesHistory.set(bill.id, bill);
       }
     }
+    if (changes.products.size) bumpDataVersion();
     await removeQueuedOperation(operation.id);
     await saveState({ products:[...changes.products.values()], customers:[...changes.customers.values()], salesHistory:[...changes.salesHistory.values()], del:changes.del });
     renderSaleProducts(); productManagement.renderProducts(); renderCustomers(); refreshReportsIfVisible();
@@ -399,7 +427,13 @@ async function refreshFromServer({ force = false, throttleMs = 60000 } = {}) {
 }
 
 async function openBarcodeScanner() {
-  if (!window.Html5Qrcode) return alert('โหลดระบบสแกนบาร์โค้ดไม่สำเร็จ กรุณาเชื่อมต่ออินเทอร์เน็ตแล้วลองใหม่');
+  let Html5Qrcode;
+  try {
+    Html5Qrcode = await loadExternalScript('https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js', 'Html5Qrcode');
+  } catch (error) {
+    showError(error, 'กล้อง');
+    return;
+  }
   const root = $('modal-root');
   root.innerHTML = `<div class="modal"><div class="modal-box stack"><div class="row between"><b>สแกนบาร์โค้ดสินค้า</b><button class="btn small" id="scanner-close">ปิด</button></div><div id="barcode-reader" style="width:100%;min-height:250px"></div><div class="muted" style="font-size:12px">หันกล้องไปที่บาร์โค้ดสินค้า ระบบจะเพิ่มสินค้าเข้าตะกร้าให้อัตโนมัติ</div></div></div>`;
   const scanner = new Html5Qrcode('barcode-reader');
@@ -504,7 +538,7 @@ const saleCatalog = createSaleCatalog({
 const { getVariantRows, renderCategories, renderSaleProducts, changeSalePage, handleSaleGridClick, selectCategory } = saleCatalog;
 
 const productManagement = createProducts({
-    $, esc, money, newId, roundMoney, debounce, state, addProduct, addCategory,
+    $, esc, money, newId, roundMoney, debounce, state, getDataVersion, addProduct, addCategory,
     saveState, bumpDataVersion, commitOperationState, listQueuedOperations,
     removeQueuedOperation, safeSync, refreshFromServer, renderCategories,
     renderSettings, renderSaleProducts, modalForm, getVariantRows,
@@ -525,13 +559,13 @@ salesOperations = createSales({
 });
 ({ holdCurrentBill, recallHeldBill, submitSale } = salesOperations);
 ({ receiveCustomerPayment } = createCustomerPayments({ state, newId, roundMoney, money, commitOperationState, saveState, renderCustomers, updateCustomerSelect, safeSync }));
-({ returnBill } = createReturns({ state, modalForm, esc, todayKey, getDeviceId, commitOperationState, saveState, reportsFeature, renderSaleProducts, safeSync, refreshFromServer, refreshReportsIfVisible: () => refreshReportsIfVisible(), money }));
+({ returnBill } = createReturns({ state, modalForm, esc, todayKey, getDeviceId, commitOperationState, saveState, bumpDataVersion, reportsFeature, renderSaleProducts, safeSync, refreshFromServer, refreshReportsIfVisible: () => refreshReportsIfVisible(), money }));
 ({ addCashEntry } = createCashManagement({ modalForm, roundMoney, newId, state, commitOperationState, saveState, safeSync, refreshReportsIfVisible: () => refreshReportsIfVisible() }));
 ({ payPayable } = createSupplierPayments({ state, newId, commitOperationState, saveState, safeSync, refreshReportsIfVisible: () => refreshReportsIfVisible(), renderPurchasing: () => renderPurchasing() }));
 
 // ระบบย่อย: ประกอบหลังจากสิ่งที่ต้องพึ่งพาพร้อมแล้ว
 ({ animateCart, showCart, renderCart, updatePaymentFields } = createCart({ $, cartTotals, esc, money, playSoundEffect, saveState, state, validateCartQuantity, notify }));
-({ renderPurchasing, addSupplierDialog, receiveGoodsDialog } = createPurchasing({ $, addSupplier, commitOperationState, esc, getSupabase, getVariantRows, listQueuedOperations, logError, modalForm, money, newId, productManagement, renderSaleProducts, safeSync, saveState, state, payPayable }));
+({ renderPurchasing, addSupplierDialog, receiveGoodsDialog } = createPurchasing({ $, addSupplier, commitOperationState, bumpDataVersion, esc, getSupabase, getVariantRows, listQueuedOperations, logError, modalForm, money, newId, productManagement, renderSaleProducts, safeSync, saveState, state, payPayable }));
 ({ downloadBackup, restoreBackup } = createBackup({ $, TABLES, bumpDataVersion, getProductGroups, pauseSync, productManagement, queueList, refreshReportsIfVisible, renderCart: () => renderCart(), renderCategories, renderCustomers, renderSettings, renderSaleProducts, restoreStateAndQueue, safeSync, saveProductGroups, state, todayKey }));
 
 function refreshReportsIfVisible() {

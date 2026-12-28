@@ -1,7 +1,7 @@
 import { captureState } from '../data/state-rollback.js';
 // จัดซื้อ / รับสินค้า / จ่ายเจ้าหนี้
 // รับสิ่งที่ต้องใช้ผ่านพารามิเตอร์ (dependency injection) ไม่อ้างตัวแปรของ app.js โดยตรง
-export function createPurchasing({ $, addSupplier, commitOperationState, enqueueOperation, esc, getSupabase, getVariantRows, listQueuedOperations, logError, modalForm, money, newId, productManagement, renderSaleProducts, safeSync, saveState, state, payPayable }) {
+export function createPurchasing({ $, addSupplier, commitOperationState, bumpDataVersion, enqueueOperation, esc, getSupabase, getVariantRows, listQueuedOperations, logError, modalForm, money, newId, productManagement, renderSaleProducts, safeSync, saveState, state, payPayable }) {
 async function renderPurchasing() {
   $('supplier-table').innerHTML = state.suppliers.map(s => `<tr><td>${esc(s.name)}</td><td>${esc(s.phone || '-')}</td><td>${esc(s.address || '-')}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">ยังไม่มีผู้จำหน่าย</td></tr>';
   if (navigator.onLine) {
@@ -88,9 +88,10 @@ function receiveGoodsDialog() {
       }
       const purchase = { clientRef, docRef:args.p_doc_ref, receivedAt:args.p_received_at, total, syncStatus:'pending' };
       state.purchaseHistory.unshift(purchase);
+      if (touchedProducts.size) bumpDataVersion();
       try {
         await commitOperationState({ type:'receive-goods', args }, { products:[...touchedProducts.values()], purchaseHistory:[purchase], meta:false });
-      } catch (error) { rollback(); throw error; }
+      } catch (error) { rollback(); bumpDataVersion(); throw error; }
       productManagement.renderProducts(); renderSaleProducts();
       await safeSync(); await renderPurchasing();
     });
