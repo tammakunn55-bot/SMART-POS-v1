@@ -1,6 +1,8 @@
 // Extracted product domain/UI operations. Dependencies are injected by products.js.
+import { parseName } from './product-similar.js';
+
 export function createProductEditor(ctx) {
-  const { $, esc, state, addProduct, saveState, bumpDataVersion, safeSync, renderProducts, renderSaleProducts, modalForm, getVariantRows, newId, roundMoney, requirePin, alert, confirm, prompt, normalizeName, categoryFields, readCategoryChoice, readTags, parseNonNegative, assertUniqueProductCode, assertUniqueBarcode, assertUniqueFractionBarcode, calculateSellingPrice, showError, findVariant, refreshProductCells, openBulk, deleteProductPermanently, adjustStock, captureState } = ctx;
+  const { $, esc, state, addProduct, saveState, bumpDataVersion, safeSync, renderProducts, renderSaleProducts, modalForm, getVariantRows, getProductGroups, saveProductGroups, refreshProductGroupsBar, newId, roundMoney, requirePin, alert, confirm, prompt, normalizeName, categoryFields, readCategoryChoice, readTags, parseNonNegative, assertUniqueProductCode, assertUniqueBarcode, assertUniqueFractionBarcode, calculateSellingPrice, showError, findVariant, refreshProductCells, openBulk, deleteProductPermanently, adjustStock, captureState } = ctx;
 
   async function compressImageToDataUrl(file) {
     if (!file || !/^image\//i.test(file.type || '')) throw new Error('กรุณาเลือกไฟล์รูปภาพ');
@@ -210,11 +212,13 @@ export function createProductEditor(ctx) {
   }
 
   function addProductDialog() {
+    const groups = getProductGroups();
     modalForm('เพิ่มสินค้า', `
       <label class="stack">ชื่อสินค้า<input class="field" name="name" required></label>
       <label class="stack">รหัสสินค้า<input class="field" name="code"></label>
       <label class="stack">บาร์โค้ด<input class="field" name="barcode"></label>
       <div class="form-grid"><label class="stack">ราคาทุน<input class="field" id="add-product-cost" name="cost" type="number" min="0" step="0.0001" value="0"></label><label class="stack">กำไร (%)<input class="field" id="add-product-margin" name="margin" type="number" min="0" step="0.01" placeholder="เช่น 30"></label><label class="stack">ราคาขาย<input class="field" id="add-product-price" name="price" type="number" min="0" step="0.01" placeholder="เว้นว่างเพื่อใช้ราคาทุน"></label><div class="stack"><span class="muted" style="font-size:12px">คำนวณจากต้นทุน + กำไร</span><button type="button" class="btn" id="add-calculate-price">คำนวณราคาขาย</button></div><label class="stack">สต็อกเริ่มต้น<input class="field" name="stock" type="number" min="0" step="0.0001" value="0"></label><label class="stack">หน่วย / รุ่น<input class="field" name="variant" value="ปกติ"></label></div>
+      <div class="card stack"><b>การ์ดร่วมในหน้าขาย (ไม่บังคับ)</b><label class="stack">การจัดกลุ่ม<select class="field" id="add-group-mode" name="groupMode"><option value="none">ไม่จัดกลุ่ม</option><option value="suggested" data-suggested-group-option hidden>ใช้กลุ่มแนะนำจากชื่อสินค้า</option><option value="create">สร้างกลุ่มใหม่</option>${groups.length ? '<option value="existing">เพิ่มในกลุ่มเดิม</option>' : ''}</select></label><div id="add-product-group-suggestion" class="notice hidden"></div><label class="stack hidden" data-new-group>ชื่อกลุ่ม<input class="field" name="groupName" placeholder="เช่น ท่อ PVC"></label><label class="stack hidden" data-new-group>รูปการ์ด (ไม่บังคับ)<input class="field" name="groupImageUrl" placeholder="https://..."></label><label class="stack hidden" data-existing-group>เลือกกลุ่ม<select class="field" name="groupTarget"><option value="">— เลือกกลุ่ม —</option>${groups.map(group => `<option value="${esc(group.id)}">${esc(group.name)}</option>`).join('')}</select></label><div class="notice">สินค้าในกลุ่มยังมีรหัส สต็อก และประวัติขายแยกกัน</div></div>
       <label class="row"><input type="checkbox" id="add-fraction-enabled" name="fractionEnabled"> <span>เปิดสินค้าแบ่งขายเป็นหน่วยย่อย</span></label>
       <div id="add-fraction-fields" class="form-grid hidden"><button type="button" class="btn small primary wide" id="add-subunit">+ เพิ่มหน่วยย่อย</button><label class="stack">ชื่อหน่วยย่อย<input class="field" name="fractionName" placeholder="เช่น แผง / แพ็ก"></label><label class="stack">อัตราส่วน (1 หน่วยหลัก = ? หน่วยย่อย)<input class="field" name="fractionRatio" type="number" min="0.000001" step="0.000001" placeholder="เช่น 12"></label><label class="stack">ราคาขายหน่วยย่อย<input class="field" name="fractionPrice" type="number" min="0" step="0.01"></label><label class="stack">บาร์โค้ดหน่วยย่อย<input class="field" name="fractionBarcode"></label></div>
       ${categoryFields()}`, async form => {
@@ -236,16 +240,122 @@ export function createProductEditor(ctx) {
       } else if (form.get('fractionEnabled') && !fractionName) {
         throw new Error('กรุณาระบุชื่อหน่วยย่อย');
       }
-      const product = addProduct({ name:form.get('name'), code:form.get('code'), price:form.get('price'), costPrice:form.get('cost'), stock:form.get('stock'), variantName:form.get('variant'), categoryIds:readCategoryChoice(form), tags:readTags(form), barcode:form.get('barcode'), fractions });
+
+      const groupMode = String(form.get('groupMode') || 'none');
+      const currentGroups = getProductGroups();
+      const productName = String(form.get('name') || '').trim();
+      let groupSpec = null;
+      if (groupMode === 'create') {
+        const groupName = String(form.get('groupName') || '').trim();
+        if (!groupName) throw new Error('กรุณาระบุชื่อการ์ดกลุ่ม');
+        if (currentGroups.some(group => normalizeName(group.name) === normalizeName(groupName))) throw new Error('ชื่อกลุ่มนี้มีอยู่แล้ว');
+        groupSpec = { type:'create', id:newId(), name:groupName, imageUrl:String(form.get('groupImageUrl') || '').trim() };
+      } else if (groupMode === 'existing') {
+        const groupId = String(form.get('groupTarget') || '');
+        if (!currentGroups.some(group => group.id === groupId)) throw new Error('กรุณาเลือกการ์ดกลุ่ม');
+        groupSpec = { type:'existing', id:groupId };
+      } else if (groupMode === 'suggested') {
+        const base = parseName(productName).base;
+        const baseKey = normalizeName(base);
+        const matches = state.products.filter(product => product.active !== false
+          && (product.variants || []).some(variant => variant.active !== false)
+          && normalizeName(parseName(product.name).base) === baseKey);
+        if (!baseKey || !matches.length) throw new Error('ไม่พบสินค้าที่ตรงกับชื่อฐาน กรุณาตรวจชื่อหรือเลือกกลุ่มเอง');
+        const matchedIds = new Set(matches.map(product => product.id));
+        const membershipIds = [...new Set(currentGroups
+          .filter(group => (group.productIds || []).some(id => matchedIds.has(id)))
+          .map(group => group.id))];
+        if (membershipIds.length > 1) throw new Error('สินค้าที่ตรงกันอยู่หลายกลุ่ม กรุณาจัดการกลุ่มเดิมก่อน');
+        const matchingGroup = currentGroups.find(group => group.id === membershipIds[0])
+          || currentGroups.find(group => normalizeName(group.name) === baseKey);
+        groupSpec = { type:'suggested', base, matchedIds:[...matchedIds], groupId:matchingGroup?.id || '', groupName:matchingGroup?.name || base };
+      } else if (groupMode !== 'none') throw new Error('วิธีจัดกลุ่มสินค้าไม่ถูกต้อง');
+
+      const product = addProduct({ name:productName, code:form.get('code'), price:form.get('price'), costPrice:form.get('cost'), stock:form.get('stock'), variantName:form.get('variant'), categoryIds:readCategoryChoice(form), tags:readTags(form), barcode:form.get('barcode'), fractions });
+      let nextGroups = null;
+      if (groupSpec?.type === 'create') {
+        nextGroups = [...currentGroups.map(group => ({ ...group, productIds:[...(group.productIds || [])] })), {
+          id:groupSpec.id, name:groupSpec.name, productIds:[product.id], imageUrl:groupSpec.imageUrl
+        }];
+      } else if (groupSpec?.type === 'existing') {
+        nextGroups = currentGroups.map(group => ({
+          ...group,
+          productIds:group.id === groupSpec.id
+            ? [...new Set([...(group.productIds || []), product.id])]
+            : [...(group.productIds || [])]
+        }));
+      } else if (groupSpec?.type === 'suggested') {
+        const memberIds = [...new Set([...groupSpec.matchedIds, product.id])];
+        if (groupSpec.groupId) {
+          nextGroups = currentGroups.map(group => ({
+            ...group,
+            productIds:group.id === groupSpec.groupId
+              ? [...new Set([...(group.productIds || []), ...memberIds])]
+              : [...(group.productIds || [])]
+          }));
+        } else {
+          nextGroups = [...currentGroups.map(group => ({ ...group, productIds:[...(group.productIds || [])] })), {
+            id:newId(), name:groupSpec.groupName, productIds:memberIds, imageUrl:''
+          }];
+        }
+      }
+      if (nextGroups) {
+        try {
+          saveProductGroups(nextGroups);
+        } catch (error) {
+          const index = state.products.findIndex(item => item.id === product.id);
+          if (index >= 0) state.products.splice(index, 1);
+          bumpDataVersion();
+          throw error;
+        }
+      }
       try {
         await saveState({ products:[product], meta:false });
       } catch (error) {
         const index = state.products.findIndex(item => item.id === product.id);
         if (index >= 0) state.products.splice(index, 1);
         bumpDataVersion();
+        if (nextGroups) {
+          try { saveProductGroups(currentGroups); }
+          catch (rollbackError) { throw new AggregateError([error, rollbackError], 'บันทึกสินค้าไม่สำเร็จ และไม่สามารถย้อนการจัดกลุ่มได้'); }
+        }
         throw error;
       }
-      renderProducts(); renderSaleProducts(); await safeSync();
+      renderProducts(); renderSaleProducts();
+      if (nextGroups) refreshProductGroupsBar();
+      await safeSync();
+    });
+    const nameInput = $('data-form')?.querySelector('[name="name"]');
+    const groupModeInput = $('add-group-mode');
+    const suggestionHost = $('add-product-group-suggestion');
+    const suggestedOption = $('data-form')?.querySelector('[data-suggested-group-option]');
+    const findSuggestedProducts = () => {
+      const baseKey = normalizeName(parseName(nameInput?.value || '').base);
+      if (!baseKey) return [];
+      return state.products.filter(product => product.active !== false
+        && (product.variants || []).some(variant => variant.active !== false)
+        && normalizeName(parseName(product.name).base) === baseKey);
+    };
+    const updateGroupSuggestion = () => {
+      const matches = findSuggestedProducts();
+      if (suggestedOption) {
+        suggestedOption.hidden = !matches.length;
+        suggestedOption.textContent = matches.length
+          ? `รวมกับกลุ่มแนะนำ (${matches.length} สินค้าชื่อฐานเดียวกัน)`
+          : 'ใช้กลุ่มแนะนำจากชื่อสินค้า';
+      }
+      if (!matches.length && groupModeInput?.value === 'suggested') groupModeInput.value = 'none';
+      if (!suggestionHost) return;
+      suggestionHost.classList.toggle('hidden', !matches.length);
+      suggestionHost.innerHTML = matches.length
+        ? `<b>พบสินค้าใกล้เคียง</b><div>${matches.map(product => esc(product.name)).join(' · ')}</div><small>เลือก “รวมกับกลุ่มแนะนำ” เพื่อใช้การ์ดร่วมกัน โดยสินค้าแต่ละรายการยังแยกสต็อกและประวัติ</small>`
+        : '';
+    };
+    nameInput?.addEventListener('input', updateGroupSuggestion);
+    updateGroupSuggestion();
+    $('data-form')?.querySelector('[name="groupMode"]')?.addEventListener('change', event => {
+      document.querySelectorAll('[data-new-group]').forEach(element => element.classList.toggle('hidden', event.target.value !== 'create'));
+      document.querySelectorAll('[data-existing-group]').forEach(element => element.classList.toggle('hidden', event.target.value !== 'existing'));
     });
     $('add-fraction-enabled')?.addEventListener('change', event => {
       $('add-fraction-fields').classList.toggle('hidden', !event.target.checked);

@@ -57,7 +57,7 @@ test('createProducts composes the extracted modules and preserves the public com
 
 test('product editor receives captureState for variant operations and rolls back failed saves', () => {
   const editor = read('product-editor.js');
-  assert.match(editor.split('\n')[2], /captureState/);
+  assert.match(editor, /createProductEditor\(ctx\)\s*\{\s*const \{[^}]*captureState/);
   assert.match(editor, /const rollback = captureState\(product\)/);
   assert.match(editor, /catch \(error\) \{\s*rollback\(\);\s*bumpDataVersion\(\);\s*throw error;/);
   assert.match(editor, /state\.products\.splice\(index, 1\)/);
