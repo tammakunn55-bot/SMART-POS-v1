@@ -140,3 +140,14 @@ test('customer edits on different fields are merged and debt follows the server'
   await b.pull();
   assert.equal(b.state.customers[0].debt, 40);
 });
+
+test('stale device cannot overwrite a different product field changed on another device', async () => {
+  const { server, a, b } = await twoDevices();
+  a.edit(p => { p.name = 'สินค้าแก้จากเครื่อง A'; });
+  await a.push();
+  b.edit(p => { p.variants[0].price = 45; });
+  await b.push();
+  assert.equal(server.db.products[0].name, 'สินค้าแก้จากเครื่อง A');
+  assert.equal(server.db.product_variants[0].price, 10);
+  assert.ok(b.state.products[0].syncConflict);
+});

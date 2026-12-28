@@ -32,7 +32,11 @@ test('business mutations use a single local transaction for data and sync queue'
     assert.doesNotMatch(source, /await enqueueOperation\([\s\S]{0,500}?await saveState\(/, `${file} still has a split queue/data write`);
   }
   const products = await readFile(new URL('../src/features/products.js', import.meta.url), 'utf8');
-  assert.match(products, /commitOperationState\(/);
+  const productBulk = await readFile(new URL('../src/features/product-bulk.js', import.meta.url), 'utf8');
+  const productActions = await readFile(new URL('../src/features/product-actions.js', import.meta.url), 'utf8');
+  assert.match(products, /commitOperationState/);
+  assert.match(productBulk, /commitOperationState\(/);
+  assert.match(productActions, /commitOperationState\(/);
 });
 
 test('app injects the shared atomic commit function into business modules', async () => {
@@ -140,4 +144,15 @@ test('sync status distinguishes outbound queue completion from master-data pull 
   assert.match(app, /lastPullError \? 'ดึงไม่สำเร็จ' : 'ส่งแล้ว'/);
   assert.ok(app.includes("$('sync-now').textContent = 'ดึงไม่สำเร็จ'"));
   assert.ok(app.includes("$('sync-now').textContent = 'ส่งไม่สำเร็จ'"));
+});
+
+test('product table event wiring is isolated from product domain logic and cached offline', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const products = await readFile(new URL('../src/features/products.js', import.meta.url), 'utf8');
+  const events = await readFile(new URL('../src/features/product-table-events.js', import.meta.url), 'utf8');
+  const sw = await readFile(new URL('../service-worker.js', import.meta.url), 'utf8');
+  assert.match(products, /bindProductTableEvents\(/);
+  assert.doesNotMatch(products, /\$\('product-table'\)\.addEventListener\('keydown'/);
+  assert.match(events, /addEventListener\('keydown'/);
+  assert.match(sw, /\.\/src\/features\/product-table-events\.js/);
 });

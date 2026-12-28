@@ -108,7 +108,12 @@ function renderSettings() {
   $('promptpay-id').value = state.promptPayId || '';
   const roots = state.categories.filter(c => !c.parentId);
   $('category-parent').innerHTML = '<option value="">หมวดหมู่หลัก</option>' + roots.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
-  $('category-list').innerHTML = state.categories.map(c => `<div class="row between card" style="padding:9px 11px"><span>${c.parentId ? '↳ ' : ''}${esc(c.icon || '📁')} ${esc(c.name)}</span><span class="row"><button class="btn small" data-rename-cat="${esc(c.id)}">เปลี่ยนชื่อ</button><button class="btn small danger" data-del-cat="${esc(c.id)}">ลบ</button></span></div>`).join('') || '<div class="muted">ยังไม่มีหมวดหมู่</div>';
+  const categoryRows = [...roots, ...state.categories.filter(c => c.parentId)];
+  $('category-list').innerHTML = categoryRows.length ? `<div class="table-wrap"><table><thead><tr><th>หมวดหมู่</th><th>สินค้าในหมวด</th><th>จัดการ</th></tr></thead><tbody>${categoryRows.map(c => {
+    const items = state.products.filter(p => (p.categoryIds || []).includes(c.id));
+    const parent = state.categories.find(x => x.id === c.parentId);
+    return `<tr><td>${c.parentId ? '↳ ' : ''}${esc(c.name)}${parent ? `<br><small>${esc(parent.name)}</small>` : ''}</td><td><details><summary>${items.length} สินค้า · ดูรายการ</summary>${items.map(p => `<div>${esc(p.name)} ${p.active === false ? '(เลิกขาย)' : ''}</div>`).join('') || 'ไม่มีสินค้า'}</details></td><td><div class="row"><button class="btn small" data-rename-cat="${esc(c.id)}">เปลี่ยนชื่อ</button><button class="btn small danger" data-del-cat="${esc(c.id)}">ลบ</button></div></td></tr>`;
+  }).join('')}</tbody></table></div>` : '<div class="muted">ยังไม่มีหมวดหมู่</div>';
   $('category-list').querySelectorAll('[data-rename-cat]').forEach(button => button.addEventListener('click', async () => {
     const c = state.categories.find(item => item.id === button.dataset.renameCat);
     if (!c) return;
@@ -192,10 +197,27 @@ function modalForm(title, fields, onSave) {
   const root = $('modal-root');
   root.innerHTML = `<div class="modal"><form class="modal-box stack" id="data-form"><div class="row between"><h2 style="margin:0;font-size:18px">${esc(title)}</h2><button type="button" class="btn small" id="modal-close">ปิด</button></div>${fields}<div id="form-error" class="notice error hidden"></div><button class="btn primary" type="submit">บันทึก</button></form></div>`;
   $('modal-close').onclick = () => root.innerHTML = '';
-  $('data-form').onsubmit = async event => {
+  const form = $('data-form');
+  let saving = false;
+  form.onsubmit = async event => {
     event.preventDefault();
-    try { await onSave(new FormData(event.currentTarget)); root.innerHTML = ''; }
-    catch (error) { $('form-error').textContent = error.message || String(error); $('form-error').classList.remove('hidden'); }
+    if (saving) return;
+    saving = true;
+    const submit = form.querySelector('button[type="submit"]');
+    if (submit) submit.disabled = true;
+    try {
+      await onSave(new FormData(form));
+      if (form.isConnected) root.innerHTML = '';
+    } catch (error) {
+      if (form.isConnected) {
+        const message = form.querySelector('#form-error');
+        message.textContent = error.message || String(error);
+        message.classList.remove('hidden');
+      }
+    } finally {
+      saving = false;
+      if (submit) submit.disabled = false;
+    }
   };
 }
 

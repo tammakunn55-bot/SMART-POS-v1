@@ -15,12 +15,14 @@ test('product groups have separate Supabase tables, unique membership and an own
 });
 
 test('product grouping supports create, add, move and remove without changing product variants', async () => {
-  const products = await read('src/features/products.js');
+  const products = await read('src/features/product-bulk.js');
+  const groups = await read('src/features/product-groups.js');
   const sale = await read('src/features/sale-catalog.js');
   const sync = await read('src/services/sync-engine.js');
   const repository = await read('src/data/repository.js');
-  for (const mode of ['create','add','move','remove']) assert.match(products, new RegExp(`value="${mode}"`));
+  for (const mode of ['create','add','move','remove']) assert.match(products, new RegExp(`value=\"${mode}\"`));
   assert.match(products, /productIds\s*=\s*\[\.\.\.new Set/);
+  assert.match(groups, /function manageProductGroup/);
   assert.match(sale, /data-open-group/);
   assert.match(sync, /replace_product_groups/);
   assert.match(repository, /product_group_items/);

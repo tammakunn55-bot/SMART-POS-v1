@@ -1,4 +1,6 @@
 // ตารางสินค้าแบบแก้ในช่องได้: สร้าง HTML ของแต่ละช่อง และตรวจ/บันทึกค่าที่แก้ (ไม่แตะ DOM)
+import { validateUniqueSku, validateUniqueBarcode, validateCategoryIds } from './product-validation.js';
+
 export const TABLE_COLUMNS = [
   { id:'image', label:'รูป' },
   { id:'code', label:'รหัส' },
@@ -59,7 +61,7 @@ export function cellHtml(column, { product, variant }, { esc, categories, catego
  * ตรวจและเขียนค่าที่แก้ลงในสินค้า (ยกเว้น stock และ status ที่ต้องผ่านคิวซิงก์เฉพาะ)
  * โยน Error เมื่อค่าไม่ถูกต้อง โดยไม่แก้อะไร คืน false ถ้าค่าเท่าเดิม
  */
-export function applyCellEdit(products, product, variant, field, raw) {
+export function applyCellEdit(products, product, variant, field, raw, categories = null) {
   const text = String(raw ?? '').trim();
   const number = label => {
     const value = Number(text);
@@ -78,7 +80,7 @@ export function applyCellEdit(products, product, variant, field, raw) {
     return set(product, 'name', text);
   }
   if (field === 'code') {
-    if (text && products.some(p => p.id !== product.id && norm(p.code) === norm(text))) throw new Error(`รหัสสินค้าซ้ำ: ${text}`);
+    validateUniqueSku(products, text, { exceptProductId:product.id });
     return set(product, 'code', text);
   }
   if (field === 'variant') {
@@ -86,10 +88,7 @@ export function applyCellEdit(products, product, variant, field, raw) {
     return set(variant, 'name', text);
   }
   if (field === 'barcode') {
-    if (text) for (const p of products) for (const v of p.variants || []) {
-      const values = [v === variant ? '' : v.barcode, v.sku, ...(v.fractions || []).map(f => f.barcode)];
-      if (values.some(value => norm(value) === norm(text))) throw new Error(`บาร์โค้ดซ้ำ: ${text}`);
-    }
+    validateUniqueBarcode(products, text, { exceptProductId:product.id, exceptVariantId:variant.id, allowCurrentVariantValues:true });
     return set(variant, 'barcode', text);
   }
   if (field === 'price') return set(variant, 'price', Math.round(number('ราคาขาย') * 100) / 100);
@@ -103,7 +102,7 @@ export function applyCellEdit(products, product, variant, field, raw) {
   if (field === 'minimum') return set(product, 'minStockAlert', number('สต็อกขั้นต่ำ'));
   if (field === 'category') {
     if (text === '__keep') return false;
-    const next = text ? [text] : [];
+    const next = validateCategoryIds(categories || [], text ? [text] : []);
     if (JSON.stringify(product.categoryIds || []) === JSON.stringify(next)) return false;
     product.categoryIds = next; product.dirty = true; product.editRev = (product.editRev || 0) + 1;
     return true;

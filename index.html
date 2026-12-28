@@ -7,8 +7,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="SMART-POS">
-  <meta name="description" content="SMART-POS v1.0.17 โปรแกรมขายสินค้า">
-  <title>SMART-POS v1.0.17</title>
+  <meta name="description" content="SMART-POS v1.0.20 โปรแกรมขายสินค้า">
+  <title>SMART-POS v1.0.20</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
@@ -39,7 +39,23 @@
     .product-more{position:relative}.product-more summary{list-style:none;cursor:pointer}.product-more summary::-webkit-details-marker{display:none}
     .product-more[open]>div{display:grid;gap:5px;padding:6px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px}
     @media(max-width:600px){#page-products .table-wrap{max-height:60vh}}
-  </style>
+  
+/* SMART-POS product table: touch-first horizontal scroll + persistent action column */
+.table-wrap{width:100%;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;}
+#product-table{min-width:760px;border-collapse:separate;border-spacing:0;}
+#product-table th:last-child,#product-table td:last-child{position:sticky;right:0;z-index:2;background:var(--surface,#fff);box-shadow:-5px 0 8px #0f172a12;min-width:116px;}
+#product-table thead th:last-child{z-index:4;}
+#product-table .product-row-actions{display:flex;gap:6px;align-items:center;white-space:nowrap;}
+#product-table [data-manage-product]{min-height:44px;min-width:104px;touch-action:manipulation;}
+#product-table [data-pick]{width:22px;height:22px;min-width:22px;}
+@media(max-width:600px){
+ .table-wrap{border:1px solid var(--border,#d7dce5);border-radius:10px;}
+ #product-table{min-width:700px;font-size:13px;}
+ #product-table th,#product-table td{padding:8px 7px;}
+ #product-table th:last-child,#product-table td:last-child{min-width:112px;}
+ #product-table [data-manage-product]{font-size:13px;padding:8px 10px;}
+}
+</style>
   <link rel="stylesheet" href="src/styles/sale.css">
 <style>
 #page-products .section-head{margin-bottom:16px}
@@ -64,11 +80,14 @@
 @media(max-width:700px){#page-products .table-wrap{max-height:65vh}#page-products .product-row-actions{display:grid;grid-template-columns:1fr 1fr}#page-products .product-more{grid-column:1/-1}#page-products .product-more>div{grid-template-columns:1fr 1fr}}
 #page-products .field{min-height:40px}
 #page-products .product-filter-panel .row{align-items:end}
-</style></head>
+</style><style>
+#category-list table{min-width:420px}#category-list td:last-child,#category-list th:last-child{position:static;box-shadow:none}#category-list details>summary{cursor:pointer}#category-list details>div{padding:4px 0;overflow-wrap:anywhere}#category-list .row{flex-wrap:wrap}
+</style>
+</head>
 <body>
   <div id="auth-screen" class="auth-wrap">
     <div class="card stack">
-      <div><div class="brand" style="color:#172554;font-size:23px">SMART-POS <span style="color:#2563eb">v1.0.17</span></div><div class="muted" style="font-size:13px">ระบบขายสินค้า • เจ้าของร้าน</div></div>
+      <div><div class="brand" style="color:#172554;font-size:23px">SMART-POS <span style="color:#2563eb">v1.0.20</span></div><div class="muted" style="font-size:13px">ระบบขายสินค้า • เจ้าของร้าน</div></div>
       <div id="auth-config" class="stack">
         <label class="stack"><span class="muted">Supabase Project URL</span><input id="cfg-url" class="field" placeholder="https://xxxx.supabase.co" autocomplete="url"></label>
         <label class="stack"><span class="muted">Supabase anon / publishable key</span><input id="cfg-key" class="field" placeholder="eyJ..." autocomplete="off"></label>
@@ -85,7 +104,7 @@
   </div>
 
   <div id="app-shell" class="hidden">
-    <header class="topbar"><div><div class="brand">SMART-POS <span style="color:#93c5fd">v1.0.17</span></div><div class="subtle" id="store-label">ระบบขายสินค้า</div></div><div class="row"><span><i id="network-dot" class="online"></i><span id="network-label" class="subtle">กำลังตรวจสอบ</span></span><button class="btn small" id="sync-now">ซิงก์</button></div></header>
+    <header class="topbar"><div><div class="brand">SMART-POS <span style="color:#93c5fd">v1.0.20</span></div><div class="subtle" id="store-label">ระบบขายสินค้า</div></div><div class="row"><span><i id="network-dot" class="online"></i><span id="network-label" class="subtle">กำลังตรวจสอบ</span></span><button class="btn small" id="sync-now">ซิงก์</button></div></header>
     <main>
       <section id="page-sale" class="page active">
         <div class="section-head"><h1>ขายสินค้า</h1></div>
@@ -137,6 +156,7 @@
             <button class="btn" id="product-filter-clear" type="button">ล้างตัวกรอง</button>
           </div>
         </details>
+        <details class="card stack" style="margin-bottom:10px;padding:10px"><summary>จัดการหมวดหมู่สินค้า</summary>          <div class="card stack"><b>จัดการหมวดหมู่สินค้า</b><span class="muted">สร้างหมวดหมู่และกดดูสินค้าภายในได้ที่นี่</span><div class="row"><input id="category-name" class="field grow" placeholder="ชื่อหมวดหมู่"><select id="category-parent" class="field"><option value="">หมวดหมู่หลัก</option></select><button class="btn" id="category-add">เพิ่ม</button></div><div id="category-list" class="stack"></div></div></details>
         <details class="card stack" style="margin-bottom:10px;padding:10px"><summary>จัดการกลุ่มการ์ดหน้าขาย</summary><div id="product-groups-bar" class="row" style="flex-wrap:wrap;gap:6px"></div></details>
         <div class="table-wrap"><table><thead><tr id="product-table-head"></tr></thead><tbody id="product-table"></tbody></table></div><div class="row between" style="margin-top:8px"><span id="product-page-label" class="muted" style="font-size:12px"></span><div class="row"><button class="btn small" id="product-page-prev">ก่อนหน้า</button><button class="btn small" id="product-page-next">ถัดไป</button></div></div>
       </section>
@@ -164,7 +184,6 @@
           <div class="card stack"><b>ตรวจและแก้ไขข้อมูลสินค้าในเครื่อง</b><button class="btn" id="audit-products">ตรวจข้อมูล</button><div id="audit-results" class="stack"></div></div>
           <div class="card stack"><b>แจ้งเตือนข้อผิดพลาด</b><div id="error-center" class="stack"></div><div class="row"><button class="btn grow" id="error-sync">จัดการรายการซิงก์</button><button class="btn grow" id="error-clear">ล้างประวัติ</button></div></div>
           <div class="card stack"><b>ข้อมูลสินค้า</b><div class="row" style="flex-wrap:wrap"><button class="btn" id="product-import">นำเข้า CSV</button><button class="btn" id="product-export">ส่งออก CSV</button><button class="btn green" id="image-import">🖼 นำเข้ารูป</button></div><input id="product-import-file" type="file" accept=".csv,text/csv" hidden><input id="image-import-file" type="file" multiple accept=".zip,image/*" hidden></div>
-          <div class="card stack"><b>หมวดหมู่สินค้า</b><div class="row"><input id="category-name" class="field grow" placeholder="ชื่อหมวดหมู่"><select id="category-parent" class="field"><option value="">หมวดหมู่หลัก</option></select><button class="btn" id="category-add">เพิ่ม</button></div><div id="category-list" class="stack"></div></div>
         </div>
       </section>
       <section id="page-settings" class="page">
