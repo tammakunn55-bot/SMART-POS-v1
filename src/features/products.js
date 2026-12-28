@@ -9,6 +9,7 @@ import { bindProductTableEvents } from './product-table-events.js';
 
 import { createProductBulk } from './product-bulk.js';
 import { createProductGroups } from './product-groups.js';
+import { compareBySize, findSimilar } from './product-similar.js';
 import { createProductEditor } from './product-editor.js';
 import { createProductActions } from './product-actions.js';
 export { repairProductWhitespace, readCsvText, parseProductCsv, calculateSellingPrice };
@@ -30,7 +31,7 @@ export function createProducts({
   const parsedColumns = savedColumns?.split(',').filter(id => PRODUCT_COLUMNS.some(column => column.id === id)) || [];
   let visibleColumns = new Set(parsedColumns.length ? parsedColumns : defaultColumns);
   const savedSort = localStorage.getItem('smart-pos-product-sort');
-  let sortColumn = ['name','code','price','stock'].includes(savedSort) ? savedSort : 'name';
+  let sortColumn = ['name','code','price','stock','size'].includes(savedSort) ? savedSort : 'name';
   let sortDescending = localStorage.getItem('smart-pos-product-sort-direction') === 'desc';
   const sortCollator = new Intl.Collator('th', { numeric:true, sensitivity:'base' });
 
@@ -137,6 +138,7 @@ export function createProducts({
       (!imageFilter || (imageFilter === 'has-image' ? !!String(variant.imageUrl || variant.imageLocalData || product.imageUrl || product.imageLocalData || '').trim() : !String(variant.imageUrl || variant.imageLocalData || product.imageUrl || product.imageLocalData || '').trim()))
     );
     rows.sort((a, b) => {
+      if (sortColumn === 'size') return (sortDescending ? -1 : 1) * compareBySize(a, b);
       const getValue = row => sortColumn === 'name' ? row.product.name : sortColumn === 'code' ? row.product.code || row.variant.sku || row.variant.barcode : row.variant[sortColumn];
       const left = getValue(a), right = getValue(b);
       const comparison = sortColumn === 'price' || sortColumn === 'stock'
@@ -356,6 +358,8 @@ export function createProducts({
     $('product-page-size').addEventListener('change', () => { productPage = 1; renderProducts(); });
     $('product-page-prev').onclick = () => { productPage = Math.max(1,productPage-1); renderProducts(); };
     $('product-page-next').onclick = () => { productPage++; renderProducts(); };
+    $('bulk-similar-name').onclick = () => pickSimilar('name').catch(error => showError(error));
+    $('bulk-similar-type').onclick = () => pickSimilar('type').catch(error => showError(error));
     bindProductTableEvents({ $, picked, pageIds:() => pageIds, filteredIds:() => filteredIds, updateBulkBar, commitCell, handleTableClick, showError, findVariant, refreshProductCells, openBulk });
     document.querySelectorAll('[data-bulk]').forEach(button => button.onclick = () => openBulk(button.dataset.bulk).catch(error => showError(error)));
     $('product-groups-bar')?.addEventListener('click', event => {
@@ -374,10 +378,26 @@ export function createProducts({
     $('product-export').onclick = exportProductsCsv;
   }
 
+  async function pickSimilar(mode) {
+    const found = findSimilar(state.products, picked, mode);
+    if (!found.length) return alert('ไม่พบสินค้าอื่นที่เข้าชุดกับรายการที่เลือก');
+    const preview = found.slice(0, 20).map(product => `• ${product.name}`).join('\n');
+    const more = found.length > 20 ? `\n…และอีก ${found.length - 20} รายการ` : '';
+    if (!await confirm(`เลือกเพิ่ม ${found.length} สินค้า?\n\n${preview}${more}`)) return;
+    found.forEach(product => picked.add(product.id));
+    // เรียงตามชื่อ+ขนาด เพื่อให้ตรวจชุดที่เลือกได้ง่าย
+    sortColumn = 'size';
+    $('product-sort').value = 'size';
+    productPage = 1;
+    renderProducts();
+  }
+
   // Cross-module calls are routed through this shared context. Factories own the
   // implementation bodies; products.js only composes modules and table/UI events.
   let bulk, groups, editor, actions;
   // Thin compatibility delegates keep existing table/event callers stable.
+  const updateBulkBar = (...args) => bulk.updateBulkBar(...args);
+  const compressImageToDataUrl = (...args) => editor.compressImageToDataUrl(...args);
   const applyBulk = (...args) => bulk.applyBulk(...args);
   const setSelectedStock = (...args) => bulk.setSelectedStock(...args);
   const setProductsAvailability = (...args) => bulk.setProductsAvailability(...args);
@@ -416,7 +436,7 @@ export function createProducts({
     findVariant, refreshProductCells, assertUniqueProductCode, assertUniqueBarcode,
     assertUniqueFractionBarcode, parseNonNegative, categoryFields, readCategoryChoice,
     readTags, calculateSellingPrice,
-    showError, requirePin, validateUniqueSku, validateUniqueBarcode, validateCategoryIds
+    showError, validateUniqueSku, validateUniqueBarcode, validateCategoryIds
   };
   bulk = createProductBulk(ctx);
   groups = createProductGroups(ctx);

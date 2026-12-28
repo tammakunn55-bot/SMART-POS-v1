@@ -2,6 +2,8 @@
 // ระบบแสดงสินค้าในหน้าขาย
 // ทำหน้าที่กรองหมวดหมู่ ค้นหา แบ่งหน้า และเพิ่มสินค้าลงตะกร้า
 // ========================================
+import { compareBySize } from './product-similar.js';
+
 export function createSaleCatalog({ $, esc, state, money, getDataVersion, getProductGroups, addToCart, playSoundEffect, saveState, renderCart, animateCart, notify }) {
   // สถานะการเลือกหมวดหมู่และหน้ารายการสินค้า
   let activeCategory = null;
@@ -53,6 +55,7 @@ function buildSaleIndex() {
       rows.push(entry); byVariant.set(variant.id, entry);
     }
   }
+  rows.sort(compareBySize);
   saleIndex.rows = rows; saleIndex.byVariant = byVariant; saleIndex.version = getDataVersion();
 }
 

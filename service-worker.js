@@ -3,11 +3,11 @@
 //   ออฟไลน์ใช้ชุดที่แคชไว้
 // - สคริปต์จาก CDN ที่แอปใช้ (supabase-js, html5-qrcode): แคชไว้ใช้ตอนออฟไลน์
 // - การเรียก Supabase (API/Storage) ไม่ผ่านตัวนี้เลย
-const CACHE = 'smart-pos-v120-product-modules';
+const CACHE = 'smart-pos-v120-fix-product-page';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png',
   './src/styles/sale.css', './src/app.js', './src/features/auth-screen.js', './src/ui/a11y.js', './src/features/cart.js', './src/features/purchasing.js', './src/features/backup.js', './src/features/backup-stream.js', './src/features/backup-worker.js', './src/features/backup-serialize.js', './src/core/config.js', './src/core/device.js',
-  './src/features/sale-catalog.js', './src/features/sales.js', './src/features/products.js', './src/features/product-bulk.js', './src/features/product-groups.js', './src/features/product-editor.js', './src/features/product-actions.js', './src/features/product-import.js', './src/features/product-validation.js', './src/features/product-names.js', './src/features/product-table.js', './src/features/product-table-events.js', './src/features/product-health.js', './src/features/pin.js', './src/features/reports.js',
+  './src/features/sale-catalog.js', './src/features/sales.js', './src/features/products.js', './src/features/product-bulk.js', './src/features/product-groups.js', './src/features/product-similar.js', './src/features/product-editor.js', './src/features/product-actions.js', './src/features/product-import.js', './src/features/product-validation.js', './src/features/product-names.js', './src/features/product-table.js', './src/features/product-table-events.js', './src/features/product-health.js', './src/features/pin.js', './src/features/reports.js',
   './src/features/returns.js', './src/features/customer-payments.js', './src/features/supplier-payments.js', './src/features/cash-management.js',
   './src/data/idb.js', './src/data/repository.js', './src/data/state-rollback.js', './src/data/supabase.js',
   './src/services/sync-engine.js', './src/services/merge.js', './src/services/group-store.js',

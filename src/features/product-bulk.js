@@ -1,6 +1,6 @@
 // Extracted product domain/UI operations. Dependencies are injected by products.js.
 export function createProductBulk(ctx) {
-  const { $, esc, newId, state, saveState, bumpDataVersion, commitOperationState, listQueuedOperations, safeSync, refreshFromServer, renderCategories, renderSettings, renderSaleProducts, renderProducts, modalForm, getProductGroups, saveProductGroups, picked, getPageIds, captureState, requirePin, alert, confirm, normalizeName, categoryLabel, refreshProductGroupsBar } = ctx;
+  const { $, esc, newId, roundMoney, addCategory, state, saveState, bumpDataVersion, commitOperationState, listQueuedOperations, safeSync, refreshFromServer, renderCategories, renderSettings, renderSaleProducts, renderProducts, modalForm, getProductGroups, saveProductGroups, picked, getPageIds, captureState, requirePin, alert, confirm, normalizeName, categoryLabel, refreshProductGroupsBar } = ctx;
 
   function updateBulkBar() {
     $('bulk-count').textContent = `เลือก ${picked.size.toLocaleString('th-TH')} สินค้า`;
