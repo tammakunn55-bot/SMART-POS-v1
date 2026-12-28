@@ -29,6 +29,15 @@ function scheduleRetry(delayMs) {
 export async function enqueueOperation(operation) { return queueAdd(operation); }
 
 const one = row => (row ? [row] : []);
+const groupBy = (rows, key) => {
+  const grouped = new Map();
+  for (const row of rows) {
+    const value = row[key];
+    if (!grouped.has(value)) grouped.set(value, []);
+    grouped.get(value).push(row);
+  }
+  return grouped;
+};
 
 async function upsertChunks(client, table, rows, conflict = 'id') {
   for (let i = 0; i < rows.length; i += SYNC_CHUNK_SIZE) {
@@ -71,6 +80,9 @@ async function checkProducts(client, candidates) {
   const links = await fetchRows(client, 'product_categories', 'product_id', ids);
   const fractions = variants.length ? await fetchRows(client, 'product_fractions', 'variant_id', variants.map(v => v.id)) : [];
   const byId = new Map(rows.map(r => [r.id, r]));
+  const variantsByProduct = groupBy(variants, 'product_id');
+  const linksByProduct = groupBy(links, 'product_id');
+  const fractionsByVariant = groupBy(fractions, 'variant_id');
   const ready = candidates.filter(p => !p.serverSynced);
   const touched = [];
   for (const local of known) {
@@ -78,11 +90,11 @@ async function checkProducts(client, candidates) {
     if (!row) { local.dirty = false; touched.push(local); continue; } // ถูกลบจากเครื่องอื่น: ไม่สร้างกลับ
     const server = {
       ...local, name: row.name, code: row.sku || '', minStockAlert: Number(row.min_stock_alert || 0), active: row.is_active !== false,
-      categoryIds: links.filter(l => l.product_id === row.id).map(l => l.category_id), tags: Array.isArray(row.tags) ? row.tags : [],
-      variants: variants.filter(v => v.product_id === row.id).map(v => ({
+      categoryIds: (linksByProduct.get(row.id) || []).map(l => l.category_id), tags: Array.isArray(row.tags) ? row.tags : [],
+      variants: (variantsByProduct.get(row.id) || []).map(v => ({
         id: v.id, name: v.variant_name, barcode: v.barcode || '', sku: v.sku || '', price: Number(v.price), costPrice: Number(v.cost_price),
         active: v.is_active !== false, stock: Number(v.stock_quantity), stockSeeded: !!v.stock_seeded, updatedAt: v.updated_at,
-        fractions: fractions.filter(f => f.variant_id === v.id).map(f => ({ id: f.id, name: f.fraction_name, ratio: Number(f.quantity_ratio), price: Number(f.price), barcode: f.barcode || '' }))
+        fractions: (fractionsByVariant.get(v.id) || []).map(f => ({ id: f.id, name: f.fraction_name, ratio: Number(f.quantity_ratio), price: Number(f.price), barcode: f.barcode || '' }))
       })),
       dirty: false, serverUpdatedAt: row.updated_at
     };
@@ -142,6 +154,21 @@ async function syncGroups(client) {
   return true;
 }
 
+function snapshotProductForSync(product) {
+  return {
+    id:product.id, code:product.code, name:product.name, minStockAlert:product.minStockAlert,
+    active:product.active, tags:[...(product.tags || [])], categoryIds:[...(product.categoryIds || [])],
+    variants:(product.variants || []).map(variant => ({
+      id:variant.id, name:variant.name, barcode:variant.barcode, sku:variant.sku, price:variant.price,
+      costPrice:variant.costPrice, openingCostPrice:variant.openingCostPrice, stockSeeded:variant.stockSeeded,
+      costEdited:variant.costEdited, active:variant.active,
+      fractions:(variant.fractions || []).map(fraction => ({
+        id:fraction.id, name:fraction.name, ratio:fraction.ratio, price:fraction.price, barcode:fraction.barcode
+      }))
+    }))
+  };
+}
+
 // ส่งข้อมูลหลักที่แก้ในเครื่องขึ้นเซิร์ฟเวอร์ แล้วบันทึกเฉพาะแถวที่สถานะเปลี่ยน
 // คืนค่า true ถ้ามีการส่งอะไรขึ้นไปจริง
 async function syncMasterData(client) {
@@ -170,7 +197,7 @@ async function syncMasterData(client) {
   dirtyProducts = await checkProducts(client, dirtyProducts);
   if (dirtyProducts.length) {
     // ส่ง snapshot คงที่: ถ้าผู้ใช้แก้สินค้าในระหว่างซิงก์ จะไม่ปะปนข้อมูลคนละรุ่นในคำขอเดียว
-    const sentSnapshots = new Map(dirtyProducts.map(product => [product, structuredClone(product)]));
+    const sentSnapshots = new Map(dirtyProducts.map(product => [product, snapshotProductForSync(product)]));
     const sentRevisions = new Map(dirtyProducts.map(product => [product, product.editRev || 0]));
     const products = dirtyProducts.map(product => {
       const snapshot = sentSnapshots.get(product);

@@ -41,3 +41,30 @@ test('product rows reuse the sorted index until the catalog data version changes
   management.renderProducts();
   assert.ok(nameReads - afterCachedRender > 2, 'a version change should rebuild the sorted row index');
 });
+
+test('product search reuses normalized text between renders', async () => {
+  globalThis.alert = globalThis.confirm = globalThis.prompt = () => {};
+  globalThis.localStorage = { getItem:() => null, setItem() {} };
+  const elements = new Map();
+  const element = () => ({ value:'', innerHTML:'', dataset:{}, addEventListener() {}, querySelectorAll:() => [], classList:{ add() {}, remove() {}, toggle() {} }, setAttribute() {} });
+  const $ = id => elements.get(id) || elements.set(id, element()).get(id);
+  globalThis.document = { querySelector:element, querySelectorAll:() => [], getElementById:$, addEventListener() {} };
+  const { createProducts } = await import('../src/features/products.js');
+  let nameReads = 0;
+  const product = (id, name) => {
+    const row = { id, code:id, variants:[] };
+    Object.defineProperty(row, 'name', { get() { nameReads++; return name; } });
+    return row;
+  };
+  const management = createProducts({
+    $, esc:String, money:String, debounce:fn => fn, state:{ products:[product('a','Alpha'), product('b','Beta')], categories:[] },
+    getDataVersion:() => 1, getProductGroups:() => []
+  });
+  management.init();
+  $('product-filter').value = 'alpha';
+  management.renderProducts();
+  nameReads = 0;
+  management.renderProducts();
+
+  assert.equal(nameReads, 1, 'only the matching visible row should read its product name');
+});

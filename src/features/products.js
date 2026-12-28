@@ -116,7 +116,11 @@ export function createProducts({
   }
 
   function collectProductRows() {
-    return state.products.flatMap(product => ((product.variants || []).length ? product.variants : [{ id:'', name:'', missing:true }]).map(variant => ({ product, variant })));
+    return state.products.flatMap(product => ((product.variants || []).length ? product.variants : [{ id:'', name:'', missing:true }]).map(variant => ({
+      product, variant,
+      searchText:[product.name,product.code,variant.name,variant.barcode,variant.sku,...(product.tags || [])]
+        .map(value => String(value || '').toLocaleLowerCase('th')).join('\u0001')
+    })));
   }
 
   function renderColumnOptions() {
@@ -166,9 +170,9 @@ export function createProducts({
     if (version != null && sortedRows !== sortedRowsCache.rows) {
       sortedRowsCache = { version, column:sortColumn, descending:sortDescending, rows:sortedRows };
     }
-    const rows = sortedRows.filter(({product,variant}) =>
+    const rows = sortedRows.filter(({product,variant,searchText}) =>
       (!statusFilter || (statusFilter === 'active' ? product.active !== false : product.active === false)) &&
-      (!query || [product.name,product.code,variant.name,variant.barcode,variant.sku,...(product.tags || [])].some(value => String(value || '').toLocaleLowerCase('th').includes(query))) &&
+      (!query || searchText.includes(query)) &&
       (!groupProductIds || groupProductIds.has(product.id)) &&
       (!categoryId || (product.categoryIds || []).includes(categoryId)) &&
       (priceFilter !== 'missing' || isMissingPrice(variant.price)) &&

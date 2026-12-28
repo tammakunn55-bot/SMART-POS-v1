@@ -121,7 +121,10 @@ test('product images remain local and are never uploaded to Supabase', async () 
 test('master sync uses immutable product snapshots and persists server baselines before child sync', async () => {
   const { readFile } = await import('node:fs/promises');
   const sync = await readFile(new URL('../src/services/sync-engine.js', import.meta.url), 'utf8');
-  assert.match(sync, /const sentSnapshots = new Map\(dirtyProducts\.map\(product => \[product, structuredClone\(product\)\]\)\)/);
+  assert.match(sync, /function snapshotProductForSync\(product\)/);
+  assert.match(sync, /const sentSnapshots = new Map\(dirtyProducts\.map\(product => \[product, snapshotProductForSync\(product\)\]\)\)/);
+  const snapshot = sync.slice(sync.indexOf('function snapshotProductForSync'), sync.indexOf('// ส่งข้อมูลหลัก', sync.indexOf('function snapshotProductForSync')));
+  assert.doesNotMatch(snapshot, /imageLocalData|imageUrl/);
   const parentWrite = sync.indexOf("await upsertChunks(client, 'products'");
   const parentBaseline = sync.indexOf("fetchUpdatedAt(client, 'products', productIds)");
   const childWrite = sync.indexOf("await upsertChunks(client, 'product_variants'");

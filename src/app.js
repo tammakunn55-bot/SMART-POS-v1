@@ -136,9 +136,14 @@ function renderSettings() {
   const roots = state.categories.filter(c => !c.parentId);
   $('category-parent').innerHTML = '<option value="">หมวดหมู่หลัก</option>' + roots.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
   const categoryRows = [...roots, ...state.categories.filter(c => c.parentId)];
+  const productsByCategory = new Map(categoryRows.map(category => [category.id, []]));
+  const categoryById = new Map(state.categories.map(category => [category.id, category]));
+  for (const product of state.products) {
+    for (const categoryId of product.categoryIds || []) productsByCategory.get(categoryId)?.push(product);
+  }
   $('category-list').innerHTML = categoryRows.length ? `<div class="table-wrap"><table><thead><tr><th>หมวดหมู่</th><th>สินค้าในหมวด</th><th>จัดการ</th></tr></thead><tbody>${categoryRows.map(c => {
-    const items = state.products.filter(p => (p.categoryIds || []).includes(c.id));
-    const parent = state.categories.find(x => x.id === c.parentId);
+    const items = productsByCategory.get(c.id) || [];
+    const parent = categoryById.get(c.parentId);
     return `<tr><td>${c.parentId ? '↳ ' : ''}${esc(c.name)}${parent ? `<br><small>${esc(parent.name)}</small>` : ''}</td><td><details><summary>${items.length} สินค้า · ดูรายการ</summary>${items.map(p => `<div>${esc(p.name)} ${p.active === false ? '(เลิกขาย)' : ''}</div>`).join('') || 'ไม่มีสินค้า'}</details></td><td><div class="row"><button class="btn small" data-rename-cat="${esc(c.id)}">เปลี่ยนชื่อ</button><button class="btn small danger" data-del-cat="${esc(c.id)}">ลบ</button></div></td></tr>`;
   }).join('')}</tbody></table></div>` : '<div class="muted">ยังไม่มีหมวดหมู่</div>';
   $('category-list').querySelectorAll('[data-rename-cat]').forEach(button => button.addEventListener('click', async () => {
@@ -591,7 +596,7 @@ async function init() {
   $('sales-history').addEventListener('click', event => { const button = event.target.closest('[data-return-bill]'); if (button && !button.disabled) returnBill(button.dataset.returnBill); });
   $('history-more').onclick = () => reportsFeature.loadMoreHistory().catch(error => showError(error));
 
-  $('customer-filter').addEventListener('input', renderCustomers);
+  $('customer-filter').addEventListener('input', debounce(renderCustomers, 200));
   $('cart-fab').onclick = () => showCart(true);
   $('cart-close').onclick = () => showCart(false);
   $('cart-backdrop').onclick = () => showCart(false);

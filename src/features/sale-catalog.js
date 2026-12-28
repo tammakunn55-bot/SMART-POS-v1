@@ -124,12 +124,27 @@ function renderSaleProducts() {
       (!categorySet || (product.categoryIds || []).some(id => categorySet.has(id))) && tokens.every(token => text.includes(token)));
 
     if (!tokens.length && groups.length) {
-      const groupedProductIds = new Set();
+      const ungroupedEntries = [];
+      const groupsByProduct = new Map();
+      const membersByGroup = new Map(groups.map(group => [group.id, []]));
+      for (const group of groups) {
+        for (const productId of new Set(group.productIds || [])) {
+          let productGroups = groupsByProduct.get(productId);
+          if (!productGroups) groupsByProduct.set(productId, productGroups = []);
+          productGroups.push(group.id);
+        }
+      }
+      for (const entry of filtered) {
+        const productGroups = groupsByProduct.get(entry.product.id);
+        if (!productGroups) {
+          ungroupedEntries.push(entry);
+          continue;
+        }
+        for (const groupId of productGroups) membersByGroup.get(groupId)?.push(entry);
+      }
       for (const grp of groups) {
-        const memberIds = new Set(grp.productIds || []);
-        const members = filtered.filter(({ product }) => memberIds.has(product.id));
+        const members = membersByGroup.get(grp.id) || [];
         if (members.length > 0) {
-          for (const m of members) groupedProductIds.add(m.product.id);
           const prices = members.map(m => Number(m.variant.price || 0));
           const minPrice = Math.min(...prices);
           const maxPrice = Math.max(...prices);
@@ -137,11 +152,7 @@ function renderSaleProducts() {
           displayItems.push({ kind: 'group', group: grp, count: members.length, minPrice, maxPrice, cover });
         }
       }
-      for (const entry of filtered) {
-        if (!groupedProductIds.has(entry.product.id)) {
-          displayItems.push({ kind: 'product', entry });
-        }
-      }
+      displayItems.push(...ungroupedEntries.map(entry => ({ kind:'product', entry })));
     } else {
       displayItems = filtered.map(entry => ({ kind: 'product', entry }));
     }
