@@ -6,7 +6,7 @@ const num = value => String(Number(value || 0));
 export function productDef(product) {
   const def = {
     name: text(product.name), code: text(product.code), min: num(product.minStockAlert),
-    active: String(product.active !== false), cats: [...(product.categoryIds || [])].sort().join(',')
+    active: String(product.active !== false), tags: JSON.stringify(product.tags || []), cats: [...(product.categoryIds || [])].sort().join(',')
   };
   for (const v of product.variants || []) {
     const k = `v:${v.id}:`;

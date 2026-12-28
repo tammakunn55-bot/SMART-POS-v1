@@ -339,7 +339,7 @@ async function doPull(force) {
     const remote = {
       id: p.id, code: p.sku || '', name: p.name,
       imageUrl: localImage, imageLocalData: localImage, imageRemoteUrl: '', imageRemoved: false,
-      minStockAlert: Number(p.min_stock_alert || 0), active: p.is_active !== false, categoryIds: linksBy.get(p.id) || [],
+      minStockAlert: Number(p.min_stock_alert || 0), active: p.is_active !== false, categoryIds: linksBy.get(p.id) || [], tags: Array.isArray(p.tags) ? p.tags : [],
       variants: (variantsBy.get(p.id) || []).map(v => {
         const mapped = mapVariant(v, localVariants.get(v.id), fractionsBy.get(v.id) || [], pend);
         return pend.isDeleted('variant', v.id) ? { ...mapped, active: false } : mapped;
@@ -499,7 +499,7 @@ export function calculateSellingPrice(cost, profitPercent) {
   return roundMoney(costValue * (1 + (profitValue / 100)));
 }
 
-export function addProduct({ name, code, barcode = '', price, costPrice, stock, categoryIds = [], variantName = 'ปกติ', fractions = [] }) {
+export function addProduct({ name, code, barcode = '', price, costPrice, stock, categoryIds = [], tags = [], variantName = 'ปกติ', fractions = [] }) {
   const parseAmount = (value, label, fallback = 0) => {
     if (value == null || String(value).trim() === '') return fallback;
     const amount = Number(value);
@@ -548,7 +548,7 @@ export function addProduct({ name, code, barcode = '', price, costPrice, stock, 
   });
   const product = {
     id: newId(), code: String(code || '').trim(), name: String(name || '').trim(), imageUrl: '', imageLocalData: '', imageRemoteUrl: '', minStockAlert: 0,
-    active: true, dirty: true, serverSynced: false, categoryIds: [...new Set(categoryIds)], variants: [{
+    active: true, dirty: true, serverSynced: false, categoryIds: [...new Set(categoryIds)], tags: [...tags], variants: [{
       id: newId(), name: String(variantName || '').trim(), barcode: String(barcode || '').trim(), sku: '', price: roundMoney(salePrice), costPrice: cost, openingCostPrice: cost,
       stock: openingStock, openingStock, stockSeeded: false, active: true, fractions: validatedFractions
     }]
@@ -578,6 +578,8 @@ export function addSupplier({ name, phone = '', address = '' }) {
 export function addCategory({ name, parentId = null }) {
   const category = { id: newId(), name: String(name || '').trim(), parentId: parentId || null, icon: '📁', color: '#4f46e5', displayOrder: state.categories.length + 1, dirty: true, serverSynced: false };
   if (!category.name) throw new Error('กรุณาระบุชื่อหมวดหมู่');
+  if (parentId && !state.categories.some(c => c.id === parentId && !c.parentId)) throw new Error('เลือกหมวดหลักที่ถูกต้อง');
+  if (state.categories.some(c => (c.parentId || null) === (parentId || null) && c.name.trim().toLocaleLowerCase('th') === category.name.toLocaleLowerCase('th'))) throw new Error('ชื่อหมวดหมู่ซ้ำในระดับเดียวกัน');
   state.categories.push(category);
   return category;
 }

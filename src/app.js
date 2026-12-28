@@ -108,11 +108,28 @@ function renderSettings() {
   $('promptpay-id').value = state.promptPayId || '';
   const roots = state.categories.filter(c => !c.parentId);
   $('category-parent').innerHTML = '<option value="">หมวดหมู่หลัก</option>' + roots.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
-  $('category-list').innerHTML = state.categories.map(c => `<div class="row between card" style="padding:9px 11px"><span>${c.parentId ? '↳ ' : ''}${esc(c.icon || '📁')} ${esc(c.name)}</span><button class="btn small danger" data-del-cat="${esc(c.id)}">ลบ</button></div>`).join('') || '<div class="muted">ยังไม่มีหมวดหมู่</div>';
+  $('category-list').innerHTML = state.categories.map(c => `<div class="row between card" style="padding:9px 11px"><span>${c.parentId ? '↳ ' : ''}${esc(c.icon || '📁')} ${esc(c.name)}</span><span class="row"><button class="btn small" data-rename-cat="${esc(c.id)}">เปลี่ยนชื่อ</button><button class="btn small danger" data-del-cat="${esc(c.id)}">ลบ</button></span></div>`).join('') || '<div class="muted">ยังไม่มีหมวดหมู่</div>';
+  $('category-list').querySelectorAll('[data-rename-cat]').forEach(button => button.addEventListener('click', async () => {
+    const c = state.categories.find(item => item.id === button.dataset.renameCat);
+    if (!c) return;
+    const value = prompt('ชื่อหมวดหมู่ใหม่', c.name);
+    if (value === null) return;
+    const name = value.trim();
+    if (!name || name === c.name) return;
+    if (state.categories.some(x => x.id !== c.id && (x.parentId || null) === (c.parentId || null) && x.name.trim().toLocaleLowerCase('th') === name.toLocaleLowerCase('th'))) { alert('ชื่อหมวดหมู่ซ้ำในระดับเดียวกัน'); return; }
+    if (!await requirePin(state, 'เปลี่ยนชื่อหมวดหมู่')) return;
+    const old = c.name; c.name = name; c.dirty = true;
+    try { await saveState({ categories:[c], meta:false }); }
+    catch (error) { c.name = old; alert('บันทึกไม่สำเร็จ: ' + error.message); return; }
+    bumpDataVersion(); renderSettings(); renderCategories(); renderSaleProducts(); await safeSync();
+  }));
   $('category-list').querySelectorAll('[data-del-cat]').forEach(button => button.addEventListener('click', async () => {
-    if (!confirm('ลบหมวดหมู่นี้? สินค้าจะไม่ถูกลบ')) return;
-    if (!await requirePin(state, 'ลบหมวดหมู่')) return;
     const id = button.dataset.delCat;
+    if (state.categories.some(c => c.parentId === id) || state.products.some(p => (p.categoryIds || []).includes(id))) {
+      alert('หมวดหมู่นี้ยังมีสินค้า หรือหมวดหมู่ย่อย กรุณาย้ายออกก่อนลบ'); return;
+    }
+    if (!confirm('ลบหมวดหมู่นี้?')) return;
+    if (!await requirePin(state, 'ลบหมวดหมู่')) return;
     state.categories = state.categories.filter(c => c.id !== id).map(c => c.parentId === id ? {...c,parentId:null,dirty:true} : c);
     const touchedProducts = [];
     state.products.forEach(p => { if ((p.categoryIds || []).includes(id)) { p.categoryIds = p.categoryIds.filter(x => x !== id); p.dirty = true; touchedProducts.push(p); } });

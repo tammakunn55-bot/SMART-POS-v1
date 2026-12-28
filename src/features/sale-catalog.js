@@ -47,7 +47,7 @@ function buildSaleIndex() {
     if (product.active === false) continue;
     for (const variant of product.variants || []) {
       if (variant.active === false) continue;
-      const text = [product.name, product.code, variant.name, variant.barcode, variant.sku, ...(variant.fractions || []).flatMap(f => [f.name, f.barcode])]
+      const text = [product.name, product.code, ...(product.tags || []), variant.name, variant.barcode, variant.sku, ...(variant.fractions || []).flatMap(f => [f.name, f.barcode])]
         .map(v => String(v || '')).join('\u0001').toLocaleLowerCase('th');
       const entry = { product, variant, text };
       rows.push(entry); byVariant.set(variant.id, entry);

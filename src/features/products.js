@@ -42,7 +42,7 @@ export function parseProductCsv(text, existingProducts, makeId, roundMoneyValue)
   const idx = {
     name:findIndex('ชื่อสินค้า','name'), code:findIndex('รหัสสินค้า','รหัสสินค้า (auto-sku)','sku','code'), variant:findIndex('รุ่น','ขนาด/รุ่น','variant'),
     barcode:findIndex('บาร์โค้ด','barcode'), price:findIndex('ราคาขาย','price'), cost:findIndex('ราคาทุน','cost'), stock:findIndex('คงเหลือ','stock'),
-    category:findIndex('หมวดหมู่','หมวดหมู่หลัก','category'), subcategory:findIndex('หมวดหมู่รอง','subcategory'), minimum:findIndex('สต็อกขั้นต่ำ','minimum'), status:findIndex('สถานะ','status')
+    tags:findIndex('ป้ายกำกับ','tags'), category:findIndex('หมวดหมู่','หมวดหมู่หลัก','category'), subcategory:findIndex('หมวดหมู่รอง','subcategory'), minimum:findIndex('สต็อกขั้นต่ำ','minimum'), status:findIndex('สถานะ','status')
   };
   if (idx.name < 0) throw new Error('CSV ต้องมีคอลัมน์ ชื่อสินค้า');
   const grouped = new Map();
@@ -70,6 +70,7 @@ export function parseProductCsv(text, existingProducts, makeId, roundMoneyValue)
     if (!grouped.has(key)) grouped.set(key, { id:makeId(), code, name, imageUrl:'', imageLocalData:'', imageRemoteUrl:'', minStockAlert:0, active:true, dirty:true, serverSynced:false, categoryIds:[], variants:[] });
     const product = grouped.get(key);
     const cell = column => column < 0 ? '' : String(row[column] || '').trim();
+    if (cell(idx.tags)) product.tags = [...new Set(cell(idx.tags).split(/[,，]/).map(t => t.trim()).filter(Boolean))];
     if (cell(idx.category)) product.categoryName = cell(idx.category);
     if (cell(idx.subcategory)) product.subCategoryName = cell(idx.subcategory);
     if (cell(idx.minimum)) {
@@ -113,7 +114,7 @@ export function createProducts({
   $, esc, money, newId, roundMoney, debounce, state, addProduct, addCategory,
   saveState, bumpDataVersion, commitOperationState, listQueuedOperations,
   safeSync, refreshFromServer, renderCategories,
-  renderSettings, renderSaleProducts, modalForm, getVariantRows
+  renderSettings, renderSaleProducts, modalForm, getVariantRows, getProductGroups, saveProductGroups
 }) {
   let productPage = 1;
   const picked = new Set();
@@ -128,6 +129,20 @@ export function createProducts({
   let sortDescending = localStorage.getItem('smart-pos-product-sort-direction') === 'desc';
   const sortCollator = new Intl.Collator('th', { numeric:true, sensitivity:'base' });
 
+  function categoryFields(product = {}) {
+    const ids = product.categoryIds || [];
+    const legacy = ids.length > 1;
+    return `<label class="stack">หมวดหมู่สินค้า (เลือก 1 หมวด)
+      <select class="field" name="categoryChoice"><option value="${legacy ? '__keep' : ''}">${legacy ? 'คงหมวดเดิมหลายหมวด — กรุณาเลือกเมื่อพร้อม' : '— ยังไม่กำหนด —'}</option>${legacy ? '<option value="">— ไม่กำหนดหมวด —</option>' : ''}${state.categories.map(c => `<option value="${esc(c.id)}" ${!legacy && ids[0] === c.id ? 'selected' : ''}>${esc(categoryLabel(c))}</option>`).join('')}</select></label>
+      <label class="stack">ป้ายกำกับ (คั่นด้วยจุลภาค เช่น TOA, ขายดี)<input class="field" name="tags" value="${esc((product.tags || []).join(', '))}"></label>`;
+  }
+  function readCategoryChoice(form, product = {}) {
+    const value = form.get('categoryChoice');
+    return value === '__keep' ? [...(product.categoryIds || [])] : value && state.categories.some(c => c.id === value) ? [value] : [];
+  }
+  function readTags(form) {
+    return [...new Set(String(form.get('tags') || '').split(/[,，]/).map(t => t.trim()).filter(Boolean))];
+  }
   function categoryLabel(category) {
     const parent = state.categories.find(item => item.id === category.parentId);
     return parent ? `${parent.name} › ${category.name}` : category.name;
@@ -182,7 +197,9 @@ export function createProducts({
   function updateBulkBar() {
     $('bulk-count').textContent = `เลือก ${picked.size.toLocaleString('th-TH')} สินค้า`;
     $('bulk-page').checked = pageIds.length > 0 && pageIds.every(id => picked.has(id));
-    if (picked.size) document.querySelector('#page-products .product-bulk-panel').open = true;
+    const panel = document.querySelector('#page-products .product-bulk-panel');
+    panel.hidden = picked.size === 0;
+    panel.open = picked.size > 0;
   }
 
   async function applyBulk(change, newCategory = null) {
@@ -287,7 +304,7 @@ export function createProducts({
         </select></label>
         <label class="stack" data-group-name-wrap>ชื่อกลุ่มใหม่<input class="field" name="name" placeholder="เช่น ข้อต่อ PVC"></label>
         <label class="stack" data-group-target-wrap>เลือกกลุ่ม<select class="field" name="target"><option value="">— เลือกกลุ่ม —</option>${groupOptions}</select></label>
-        <div class="notice">กลุ่มสินค้าใช้รวมการ์ดหน้าขายเท่านั้น ไม่เปลี่ยนชื่อ SKU ขนาด ราคา หรือสต็อกของแต่ละรุ่น</div>`, async form => {
+        <label class="stack">URL รูปการ์ดกลุ่ม (ไม่บังคับ)<input class="field" name="imageUrl" placeholder="https://..."></label>\n        <div class="notice">กลุ่มสินค้าใช้รวมการ์ดหน้าขายเท่านั้น ไม่เปลี่ยนชื่อ SKU ขนาด ราคา หรือสต็อกของแต่ละรุ่น</div>`, async form => {
         const mode = String(form.get('mode') || 'create');
         let next = getProductGroups();
         const ids = [...picked];
@@ -297,18 +314,20 @@ export function createProducts({
           const name = String(form.get('name') || '').trim();
           if (!name) throw new Error('กรุณาระบุชื่อกลุ่ม');
           if (next.some(group => normalizeName(group.name) === normalizeName(name))) throw new Error('ชื่อกลุ่มนี้มีอยู่แล้ว');
-          next.push({ id:newId(), name, productIds:ids, imageUrl:'' });
+          next = next.map(group => ({ ...group, productIds:(group.productIds || []).filter(id => !ids.includes(id)) }));
+          next.push({ id:newId(), name, productIds:ids, imageUrl:String(form.get('imageUrl') || '').trim() });
         } else {
           const targetId = String(form.get('target') || '');
           const target = next.find(group => group.id === targetId);
           if (!target) throw new Error('กรุณาเลือกกลุ่มสินค้า');
-          if (mode === 'move') next = next.map(group => group.id === targetId ? group : ({ ...group, productIds:(group.productIds || []).filter(id => !ids.includes(id)) }));
+          if (mode === 'move' || mode === 'add') next = next.map(group => group.id === targetId ? group : ({ ...group, productIds:(group.productIds || []).filter(id => !ids.includes(id)) }));
           const current = next.find(group => group.id === targetId);
           current.productIds = [...new Set([...(current.productIds || []), ...ids])];
         }
         saveProductGroups(next);
-        picked.clear(); renderProductGroupsSafe(); renderProducts(); renderSaleProducts();
-        alert(mode === 'remove' ? 'นำสินค้าออกจากกลุ่มแล้ว' : 'บันทึกการจัดกลุ่มสินค้าแล้ว');
+        picked.clear(); refreshProductGroupsBar(); renderProducts(); renderSaleProducts();
+        await safeSync();
+          alert(mode === 'remove' ? 'นำสินค้าออกจากกลุ่มแล้ว' : 'บันทึกการจัดกลุ่มสินค้าแล้ว');
       });
       return;
     } else if (kind === 'stock') {
@@ -322,14 +341,14 @@ export function createProducts({
     } else if (kind === 'deactivate') {
       await deactivateSelectedProducts();
     } else if (kind === 'category') {
-      modalForm(`กลุ่ม / หมวดหมู่ (${picked.size} สินค้า)`, `
+      modalForm(`แก้ไข / ย้ายหมวดหมู่ (${picked.size} สินค้า)`, `
         <label class="stack">หมวดหมู่ที่มีอยู่<select class="field" name="target"><option value="">— สร้างใหม่ —</option>${options(state.categories)}</select></label>
         <label class="stack">ชื่อใหม่ (เมื่อสร้างใหม่)<input class="field" name="name"></label>
-        <label class="stack">อยู่ในกลุ่ม<select class="field" name="parent"><option value="">— ไม่มี (สร้างเป็นกลุ่มหลัก) —</option>${options(state.categories.filter(category => !category.parentId))}</select></label>
-        <label class="stack">วิธีจัด<select class="field" name="mode"><option value="move">ย้าย (แทนหมวดเดิม)</option><option value="add">เพิ่ม (เก็บหมวดเดิมไว้)</option></select></label>`, async form => {
+        <label class="stack">หมวดหมู่หลัก (กรณีสร้างใหม่)<select class="field" name="parent"><option value="">— ไม่มี (สร้างเป็นกลุ่มหลัก) —</option>${options(state.categories.filter(category => !category.parentId))}</select></label>
+        <div class="notice">กำหนดหมวดเดียวให้สินค้าที่เลือก แทนหมวดเดิมทั้งหมด (ไม่กระทบกลุ่มการ์ด)</div>`, async form => {
         let id = form.get('target'), created = null;
         if (!id) { created = addCategory({ name: form.get('name'), parentId: form.get('parent') || null }); id = created.id; }
-        await applyBulk(product => { product.categoryIds = form.get('mode') === 'add' ? [...new Set([...(product.categoryIds || []), id])] : [id]; }, created);
+        await applyBulk(product => { product.categoryIds = [id]; }, created);
       });
     } else if (kind === 'min') {
       modalForm(`สต็อกขั้นต่ำ (${picked.size} สินค้า)`, '<label class="stack">จำนวนขั้นต่ำ<input class="field" name="min" type="number" min="0" step="any" required></label>', async form => {
@@ -371,11 +390,11 @@ export function createProducts({
     }).join('') : '<span class="muted">ยังไม่มีกลุ่มสินค้า</span>';
   }
 
-  function manageProductGroup(groupId) {
+  async function manageProductGroup(groupId) {
     const groups = getProductGroups();
     const group = groups.find(item => item.id === groupId);
     if (!group) return;
-    const action = prompt(`จัดการกลุ่ม “${group.name}”\\nพิมพ์ 1 เปลี่ยนชื่อ, 2 นำสินค้าที่เลือกออกจากกลุ่ม, 3 ลบกลุ่ม (ไม่ลบสินค้า)`);
+    const action = prompt(`จัดการกลุ่ม “${group.name}”\\nพิมพ์ 1 เปลี่ยนชื่อ, 2 นำสินค้าที่เลือกออกจากกลุ่ม, 3 ลบกลุ่ม (ไม่ลบสินค้า), 4 เปลี่ยน URL รูปการ์ด`);
     if (action === '1') {
       const name = prompt('ชื่อกลุ่มใหม่', group.name)?.trim();
       if (!name) return;
@@ -384,13 +403,17 @@ export function createProducts({
     } else if (action === '2') {
       if (!picked.size) return alert('เลือกสินค้าที่ต้องการนำออกจากกลุ่มก่อน');
       group.productIds = (group.productIds || []).filter(id => !picked.has(id));
+    } else if (action === '4') {
+      const url = prompt('URL รูปการ์ดกลุ่ม (เว้นว่างเพื่อใช้รูปสินค้า)', group.imageUrl || '');
+      if (url === null) return;
+      group.imageUrl = url.trim();
     } else if (action === '3') {
       if (!confirm(`ลบกลุ่ม “${group.name}” หรือไม่? สินค้าจะยังอยู่ในระบบ`)) return;
       saveProductGroups(groups.filter(item => item.id !== groupId));
-      refreshProductGroupsBar(); renderSaleProducts(); return;
+      refreshProductGroupsBar(); renderSaleProducts(); await safeSync(); return;
     } else return;
     saveProductGroups(groups);
-    renderSaleProducts(); refreshProductGroupsBar();
+    renderSaleProducts(); refreshProductGroupsBar(); await safeSync();
   }
 
   function renderProductFilterOptions() {
@@ -398,7 +421,7 @@ export function createProducts({
     const categoryFilter = $('product-category-filter');
     const groupValue = groupFilter.value;
     const categoryValue = categoryFilter.value;
-    const groups = state.categories.filter(category => !category.parentId);
+    const groups = getProductGroups();
     groupFilter.innerHTML = '<option value="">ทุกกลุ่ม</option>' + groups.map(category =>
       `<option value="${esc(category.id)}">${esc(category.name)}</option>`
     ).join('');
@@ -436,11 +459,11 @@ export function createProducts({
     const priceFilter = $('product-price-filter').value;
     const costFilter = $('product-cost-filter').value;
     const imageFilter = $('product-image-filter').value;
-    const groupCategoryIds = groupId ? new Set([groupId, ...state.categories.filter(category => category.parentId === groupId).map(category => category.id)]) : null;
+    const groupProductIds = groupId ? new Set(getProductGroups().find(group => group.id === groupId)?.productIds || []) : null;
     const rows = state.products.flatMap(product => ((product.variants || []).length ? product.variants : [{ id:'', name:'', missing:true }]).map(variant => ({ product, variant }))).filter(({product,variant}) =>
       (!statusFilter || (statusFilter === 'active' ? product.active !== false : product.active === false)) &&
-      (!query || [product.name,product.code,variant.name,variant.barcode,variant.sku].some(value => String(value || '').toLocaleLowerCase('th').includes(query))) &&
-      (!groupCategoryIds || (product.categoryIds || []).some(id => groupCategoryIds.has(id))) &&
+      (!query || [product.name,product.code,variant.name,variant.barcode,variant.sku,...(product.tags || [])].some(value => String(value || '').toLocaleLowerCase('th').includes(query))) &&
+      (!groupProductIds || groupProductIds.has(product.id)) &&
       (!categoryId || (product.categoryIds || []).includes(categoryId)) &&
       (priceFilter !== 'missing' || isMissingPrice(variant.price)) &&
       (costFilter !== 'missing' || isMissingPrice(variant.costPrice)) &&
@@ -699,6 +722,7 @@ export function createProducts({
       <label class="stack">ชื่อรุ่น / หน่วย<input class="field" name="variantName" required value="${esc(variant.name || '')}"></label>
       <label class="stack">บาร์โค้ดรุ่นหลัก<input class="field" name="barcode" value="${esc(variant.barcode || '')}"></label>
       <label class="stack">รูปสินค้า<input class="field" name="image" type="file" accept="image/*"></label>
+      ${categoryFields(product)}
       <div class="form-grid"><label class="stack">ราคาทุน<input class="field" id="edit-product-cost" name="cost" type="number" min="0" step="0.0001" value="${variant.costPrice}"></label><label class="stack">กำไร (%)<input class="field" id="edit-product-margin" name="margin" type="number" min="0" step="0.01" placeholder="เช่น 30"></label><label class="stack">ราคาขาย<input class="field" id="edit-product-price" name="price" type="number" min="0" step="0.01" value="${variant.price}"></label><div class="stack"><span class="muted" style="font-size:12px">คำนวณจากต้นทุน + กำไร</span><button type="button" class="btn" id="edit-calculate-price">คำนวณราคาขาย</button></div></div>
       <div class="notice">ขายแยกหน่วยย่อยสำหรับรุ่นหลัก: ระบุอัตราส่วนว่าหน่วยย่อยกี่หน่วยเท่ากับ 1 หน่วยหลัก</div>
       <label class="row"><input type="checkbox" id="edit-fraction-enabled" name="fractionEnabled" ${variant.fractions?.length ? 'checked' : ''}> <span>เปิดสินค้าแบ่งขายเป็นหน่วยย่อย</span></label>
@@ -746,6 +770,7 @@ export function createProducts({
       if (!form.get('fractionEnabled')) variant.fractions = [];
       const imageFile = form.get('image');
       const imageData = imageFile?.size ? await compressImageToDataUrl(imageFile) : null;
+      product.categoryIds = readCategoryChoice(form, product); product.tags = readTags(form);
       product.name = name; product.code = code; product.dirty = true; product.editRev = (product.editRev || 0) + 1;
       if (imageData) { product.imageLocalData = imageData; product.imageUrl = imageData; product.imageRemoteUrl = ''; }
       variant.name = variantName;
@@ -789,7 +814,7 @@ export function createProducts({
       <div class="form-grid"><label class="stack">ราคาทุน<input class="field" id="add-product-cost" name="cost" type="number" min="0" step="0.0001" value="0"></label><label class="stack">กำไร (%)<input class="field" id="add-product-margin" name="margin" type="number" min="0" step="0.01" placeholder="เช่น 30"></label><label class="stack">ราคาขาย<input class="field" id="add-product-price" name="price" type="number" min="0" step="0.01" placeholder="เว้นว่างเพื่อใช้ราคาทุน"></label><div class="stack"><span class="muted" style="font-size:12px">คำนวณจากต้นทุน + กำไร</span><button type="button" class="btn" id="add-calculate-price">คำนวณราคาขาย</button></div><label class="stack">สต็อกเริ่มต้น<input class="field" name="stock" type="number" min="0" step="0.0001" value="0"></label><label class="stack">หน่วย / รุ่น<input class="field" name="variant" value="ปกติ"></label></div>
       <label class="row"><input type="checkbox" id="add-fraction-enabled" name="fractionEnabled"> <span>เปิดสินค้าแบ่งขายเป็นหน่วยย่อย</span></label>
       <div id="add-fraction-fields" class="form-grid hidden"><button type="button" class="btn small primary wide" id="add-subunit">+ เพิ่มหน่วยย่อย</button><label class="stack">ชื่อหน่วยย่อย<input class="field" name="fractionName" placeholder="เช่น แผง / แพ็ก"></label><label class="stack">อัตราส่วน (1 หน่วยหลัก = ? หน่วยย่อย)<input class="field" name="fractionRatio" type="number" min="0.000001" step="0.000001" placeholder="เช่น 12"></label><label class="stack">ราคาขายหน่วยย่อย<input class="field" name="fractionPrice" type="number" min="0" step="0.01"></label><label class="stack">บาร์โค้ดหน่วยย่อย<input class="field" name="fractionBarcode"></label></div>
-      <div class="stack"><b>หมวดหมู่ (เลือกได้หลายหมวด)</b><div class="form-grid">${state.categories.map(category => `<label class="row"><input type="checkbox" name="categories" value="${esc(category.id)}"> <span>${category.parentId ? '↳ ' : ''}${esc(category.name)}</span></label>`).join('')}</div></div>`, async form => {
+      ${categoryFields()}`, async form => {
       assertUniqueProductCode(form.get('code'));
       assertUniqueBarcode(form.get('barcode'));
       const fractionName = String(form.get('fractionName') || '').trim();
@@ -808,7 +833,7 @@ export function createProducts({
       } else if (form.get('fractionEnabled') && !fractionName) {
         throw new Error('กรุณาระบุชื่อหน่วยย่อย');
       }
-      const product = addProduct({ name:form.get('name'), code:form.get('code'), price:form.get('price'), costPrice:form.get('cost'), stock:form.get('stock'), variantName:form.get('variant'), categoryIds:form.getAll('categories'), barcode:form.get('barcode'), fractions });
+      const product = addProduct({ name:form.get('name'), code:form.get('code'), price:form.get('price'), costPrice:form.get('cost'), stock:form.get('stock'), variantName:form.get('variant'), categoryIds:readCategoryChoice(form), tags:readTags(form), barcode:form.get('barcode'), fractions });
       await saveState({ products:[product], meta:false }); renderProducts(); renderSaleProducts(); await safeSync();
     });
     $('add-fraction-enabled')?.addEventListener('change', event => {
@@ -842,7 +867,7 @@ export function createProducts({
       delete product.categoryName; delete product.subCategoryName;
       if (!categoryName) continue;
       const findOrAdd = (name, parentId) => {
-        let category = state.categories.find(item => normalizeName(item.name) === normalizeName(name) && (parentId === null || item.parentId === parentId));
+        let category = state.categories.find(item => normalizeName(item.name) === normalizeName(name) && (item.parentId || null) === (parentId || null));
         if (!category) { category = addCategory({ name, parentId }); newCategories.push(category); }
         return category;
       };
@@ -860,7 +885,13 @@ export function createProducts({
   }
 
   function exportProductsCsv() {
-    const rows = [['ชื่อสินค้า','รหัสสินค้า','รุ่น','บาร์โค้ด','ราคาขาย','ราคาทุน','คงเหลือ'], ...getVariantRows().map(({product,variant}) => [product.name,product.code,variant.name,variant.barcode,variant.price,variant.costPrice,variant.stock])];
+    if (state.products.some(p => (p.categoryIds || []).length > 1) && !confirm('มีสินค้าหลายหมวดเดิม CSV จะเว้นหมวดของรายการเหล่านั้น กรุณาสำรองข้อมูลฉบับเต็มก่อน ส่งออกต่อหรือไม่?')) return;
+    const rows = [['ชื่อสินค้า','รหัสสินค้า','รุ่น','บาร์โค้ด','ราคาขาย','ราคาทุน','คงเหลือ','หมวดหมู่หลัก','หมวดหมู่รอง','ป้ายกำกับ'], ...getVariantRows().map(({product,variant}) => {
+      const ids = product.categoryIds || [];
+      const cat = ids.length === 1 ? state.categories.find(c => c.id === ids[0]) : null;
+      const parent = cat?.parentId ? state.categories.find(c => c.id === cat.parentId) : null;
+      return [product.name,product.code,variant.name,variant.barcode,variant.price,variant.costPrice,variant.stock,parent?.name || cat?.name || '',parent ? cat.name : '',(product.tags || []).join(', ')];
+    })];
     const csv = '\ufeff' + rows.map(row => row.map(value => `"${String(value ?? '').replaceAll('"','""')}"`).join(',')).join('\r\n');
     const url = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));
     const anchor = document.createElement('a'); anchor.href=url; anchor.download='SMART-POS-products.csv'; anchor.click(); URL.revokeObjectURL(url);
@@ -940,7 +971,7 @@ export function createProducts({
     $('product-groups-bar')?.addEventListener('click', event => {
       const button = event.target.closest('[data-group-edit]');
       if (!button) return;
-      try { manageProductGroup(button.dataset.groupEdit); } catch (error) { showError(error); }
+      manageProductGroup(button.dataset.groupEdit).catch(error => showError(error));
     });
     $('product-add').onclick = addProductDialog;
     $('product-import').onclick = () => $('product-import-file').click();

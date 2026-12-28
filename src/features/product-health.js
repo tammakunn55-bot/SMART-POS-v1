@@ -41,6 +41,8 @@ export function inspectProductQuality(products = []) {
     if (!product || typeof product !== 'object' || product.active === false) continue;
     if (!Array.isArray(product.categoryIds) || !product.categoryIds.length)
       add('category-missing', product, null, 'ยังไม่เชื่อมหมวดหมู่');
+    else if (new Set(product.categoryIds).size > 1)
+      add('category-multiple', product, null, 'มีหลายหมวดเดิม กรุณาเลือกหมวดหลักเพียงหมวดเดียว');
     if (!activeVariants(product).length)
       add('no-active-variant', product, null, 'ไม่มีรุ่นที่เปิดขาย');
     if (/\uFFFD/.test(String(product.name || ''))) add('name-encoding', product, activeVariants(product)[0], 'ชื่อมีตัวอักษรเสีย (ปัญหาการเข้ารหัสไฟล์)');
@@ -61,11 +63,11 @@ export function inspectProductQuality(products = []) {
   return findings;
 }
 
-const WARNINGS = new Set(['category-missing', 'product-name-duplicate', 'price-zero', 'price-below-cost', 'cost-zero', 'variant-name-duplicate']);
+const WARNINGS = new Set(['category-missing', 'category-multiple', 'product-name-duplicate', 'price-zero', 'price-below-cost', 'cost-zero', 'variant-name-duplicate']);
 export const severityOf = type => (WARNINGS.has(type) ? 'warning' : 'error');
 
 export const TYPE_LABELS = {
-  'category-missing':'ไม่มีหมวดหมู่', 'no-active-variant':'ไม่มีรุ่นเปิดขาย',
+  'category-missing':'ไม่มีหมวดหมู่', 'category-multiple':'มีหลายหมวดเดิม', 'no-active-variant':'ไม่มีรุ่นเปิดขาย',
   'product-name-duplicate': 'ชื่อสินค้าซ้ำ', 'price-zero': 'ราคาขายเป็น 0', 'price-below-cost': 'ขายต่ำกว่าทุน',
   'cost-zero': 'ไม่มีราคาทุน', 'variant-name-duplicate': 'ชื่อรุ่นซ้ำ', 'barcode-duplicate': 'บาร์โค้ดซ้ำ',
   'product-name':'ไม่มีชื่อสินค้า', 'variants':'ไม่มีรุ่นสินค้า', 'variant-name':'ไม่มีชื่อรุ่น',

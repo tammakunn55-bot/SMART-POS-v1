@@ -78,7 +78,7 @@ async function checkProducts(client, candidates) {
     if (!row) { local.dirty = false; touched.push(local); continue; } // ถูกลบจากเครื่องอื่น: ไม่สร้างกลับ
     const server = {
       ...local, name: row.name, code: row.sku || '', minStockAlert: Number(row.min_stock_alert || 0), active: row.is_active !== false,
-      categoryIds: links.filter(l => l.product_id === row.id).map(l => l.category_id),
+      categoryIds: links.filter(l => l.product_id === row.id).map(l => l.category_id), tags: Array.isArray(row.tags) ? row.tags : [],
       variants: variants.filter(v => v.product_id === row.id).map(v => ({
         id: v.id, name: v.variant_name, barcode: v.barcode || '', sku: v.sku || '', price: Number(v.price), costPrice: Number(v.cost_price),
         active: v.is_active !== false, stock: Number(v.stock_quantity), stockSeeded: !!v.stock_seeded, updatedAt: v.updated_at,
@@ -176,7 +176,7 @@ async function syncMasterData(client) {
       const snapshot = sentSnapshots.get(product);
       return {
         id:snapshot.id, sku:snapshot.code || null, name:snapshot.name,
-        min_stock_alert:Number(snapshot.minStockAlert || 0), is_active:snapshot.active !== false
+        min_stock_alert:Number(snapshot.minStockAlert || 0), is_active:snapshot.active !== false, tags:snapshot.tags || []
       };
     });
     // รูปสินค้าเป็นข้อมูลเฉพาะอุปกรณ์: ไม่ส่งข้อมูลรูปไปยัง Supabase
