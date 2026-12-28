@@ -21,6 +21,13 @@ test('element ids used by app.js exist in index.html or are created by code', ()
   assert.deepEqual([...app.matchAll(/\$\('([^']+)'\)/g)].map(m => m[1]).filter(id => !ids.has(id)), []);
 });
 
+test('product table layout selectors target the table, not its JavaScript tbody', () => {
+  assert.match(html, /<table id="product-table-grid">[\s\S]*?<tbody id="product-table">/);
+  assert.match(html, /#product-table-grid\{min-width:/);
+  assert.match(html, /#product-table-grid th:last-child,#product-table-grid td:last-child\{position:sticky/);
+  assert.doesNotMatch(html, /#product-table(?:\s|[.#:[{])/);
+});
+
 test('every RPC called by the app is declared in the SQL files', () => {
   for (const f of sources) for (const [, name] of read('src/' + f).matchAll(/\.rpc\(\s*['"](\w+)['"]/g))
     assert.match(sql, new RegExp(`function\\s+(public\\.)?${name}\\s*\\(`), `${name} missing`);

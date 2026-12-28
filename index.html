@@ -42,18 +42,18 @@
   
 /* SMART-POS product table: touch-first horizontal scroll + persistent action column */
 .table-wrap{width:100%;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;}
-#product-table{min-width:760px;border-collapse:separate;border-spacing:0;}
-#product-table th:last-child,#product-table td:last-child{position:sticky;right:0;z-index:2;background:var(--surface,#fff);box-shadow:-5px 0 8px #0f172a12;min-width:116px;}
-#product-table thead th:last-child{z-index:4;}
-#product-table .product-row-actions{display:flex;gap:6px;align-items:center;white-space:nowrap;}
-#product-table [data-manage-product]{min-height:44px;min-width:104px;touch-action:manipulation;}
-#product-table [data-pick]{width:22px;height:22px;min-width:22px;}
+#product-table-grid{min-width:760px;border-collapse:separate;border-spacing:0;}
+#product-table-grid th:last-child,#product-table-grid td:last-child{position:sticky;right:0;z-index:2;background:var(--surface,#fff);box-shadow:-5px 0 8px #0f172a12;min-width:116px;}
+#product-table-grid thead th:last-child{z-index:4;}
+#product-table-grid .product-row-actions{display:flex;gap:6px;align-items:center;white-space:nowrap;}
+#product-table-grid [data-manage-product]{min-height:44px;min-width:104px;touch-action:manipulation;}
+#product-table-grid [data-pick]{width:22px;height:22px;min-width:22px;}
 @media(max-width:600px){
  .table-wrap{border:1px solid var(--border,#d7dce5);border-radius:10px;}
- #product-table{min-width:700px;font-size:13px;}
- #product-table th,#product-table td{padding:8px 7px;}
- #product-table th:last-child,#product-table td:last-child{min-width:112px;}
- #product-table [data-manage-product]{font-size:13px;padding:8px 10px;}
+ #product-table-grid{min-width:700px;font-size:13px;}
+ #product-table-grid th,#product-table-grid td{padding:8px 7px;}
+ #product-table-grid th:last-child,#product-table-grid td:last-child{min-width:112px;}
+ #product-table-grid [data-manage-product]{font-size:13px;padding:8px 10px;}
 }
 </style>
   <link rel="stylesheet" href="src/styles/sale.css">
@@ -158,7 +158,7 @@
         </details>
         <details class="card stack" style="margin-bottom:10px;padding:10px"><summary>จัดการหมวดหมู่สินค้า</summary>          <div class="card stack"><b>จัดการหมวดหมู่สินค้า</b><span class="muted">สร้างหมวดหมู่และกดดูสินค้าภายในได้ที่นี่</span><div class="row"><input id="category-name" class="field grow" placeholder="ชื่อหมวดหมู่"><select id="category-parent" class="field"><option value="">หมวดหมู่หลัก</option></select><button class="btn" id="category-add">เพิ่ม</button></div><div id="category-list" class="stack"></div></div></details>
         <details class="card stack" style="margin-bottom:10px;padding:10px"><summary>จัดการกลุ่มการ์ดหน้าขาย</summary><div id="product-groups-bar" class="row" style="flex-wrap:wrap;gap:6px"></div></details>
-        <div class="table-wrap"><table><thead><tr id="product-table-head"></tr></thead><tbody id="product-table"></tbody></table></div><div class="row between" style="margin-top:8px"><span id="product-page-label" class="muted" style="font-size:12px"></span><div class="row"><button class="btn small" id="product-page-prev">ก่อนหน้า</button><button class="btn small" id="product-page-next">ถัดไป</button></div></div>
+        <div class="table-wrap"><table id="product-table-grid"><thead><tr id="product-table-head"></tr></thead><tbody id="product-table"></tbody></table></div><div class="row between" style="margin-top:8px"><span id="product-page-label" class="muted" style="font-size:12px"></span><div class="row"><button class="btn small" id="product-page-prev">ก่อนหน้า</button><button class="btn small" id="product-page-next">ถัดไป</button></div></div>
       </section>
       <section id="page-customers" class="page">
         <div class="section-head"><h1>ลูกค้าและยอดค้าง</h1><button class="btn primary" id="customer-add">+ เพิ่มลูกค้า</button></div>
