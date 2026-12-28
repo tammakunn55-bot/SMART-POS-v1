@@ -1,4 +1,4 @@
--- SMART-POS v1.0.0 — ติดตั้งฐานข้อมูล Supabase (schema version 102)
+-- SMART-POS v1.0.14 — ติดตั้งฐานข้อมูล Supabase (schema version 104)
 -- วิธีใช้: Supabase > SQL Editor > วางทั้งไฟล์ > Run
 -- ใช้กับโปรเจกต์ใหม่ (หรือรันซ้ำบนฐานที่ติดตั้งด้วยไฟล์นี้) ไม่ใช่ตัวอัปเกรดฐานข้อมูลรุ่นเก่า
 
@@ -12,7 +12,7 @@ begin
   if to_regprocedure('public.pos_schema_version()') is not null then
     execute 'select public.pos_schema_version()' into v;
   end if;
-  if coalesce(v,0) not in (102,103) then
+  if coalesce(v,0) not in (102,103,104) then
     raise exception 'พบตารางของระบบรุ่นอื่นอยู่แล้ว กรุณาใช้โปรเจกต์ Supabase ใหม่';
   end if;
 end $$;
@@ -66,6 +66,20 @@ create table if not exists public.product_fractions (
   quantity_ratio numeric(18,6) not null check (quantity_ratio > 0), -- จำนวนหน่วยย่อยต่อ 1 หน่วยหลัก
   price numeric(14,2) not null default 0 check (price >= 0),
   barcode text
+);
+
+create table if not exists public.product_groups (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (length(trim(name)) > 0),
+  cover_image text,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.product_group_items (
+  group_id uuid not null references public.product_groups(id) on delete cascade,
+  product_id uuid not null references public.products(id) on delete cascade,
+  primary key (group_id, product_id),
+  unique (product_id)
 );
 
 create table if not exists public.product_categories (
@@ -232,7 +246,7 @@ begin new.updated_at := clock_timestamp(); return new; end $$;
 do $$
 declare t text;
 begin
-  foreach t in array array['categories','products','product_variants','customers','suppliers','product_deletions'] loop
+  foreach t in array array['categories','products','product_variants','customers','suppliers','product_deletions','product_groups'] loop
     execute format('drop trigger if exists trg_touch on public.%I', t);
     execute format('create trigger trg_touch before insert or update on public.%I for each row execute function public.touch_updated_at()', t);
   end loop;
@@ -261,7 +275,7 @@ for each row execute function public.clear_product_tombstone();
 
 -- 4) ฟังก์ชันสิทธิ์และเจ้าของร้าน ---------------------------------------
 create or replace function public.pos_schema_version() returns int
-language plpgsql immutable set search_path = public as $$ begin return 102; end $$;
+language plpgsql immutable set search_path = public as $$ begin return 104; end $$;
 
 create or replace function public.is_pos_owner() returns boolean
 language sql stable security definer set search_path = public as
@@ -665,10 +679,34 @@ begin
   return jsonb_build_object('days', v_days, 'known_refs', v_refs);
 end $$;
 
+-- จัดกลุ่มสินค้าใน RPC เดียว: ลบสมาชิกเดิมแล้วแทนด้วย snapshot ที่ส่งมา
+create or replace function public.replace_product_groups(p_groups jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare g jsonb; v_id uuid;
+begin
+  perform public.require_owner();
+  if jsonb_typeof(coalesce(p_groups, '[]'::jsonb)) <> 'array' then
+    raise exception 'รูปแบบข้อมูลกลุ่มสินค้าไม่ถูกต้อง';
+  end if;
+  for g in select value from jsonb_array_elements(coalesce(p_groups, '[]'::jsonb)) loop
+    v_id := (g->>'id')::uuid;
+    if nullif(trim(g->>'name'), '') is null then raise exception 'ชื่อกลุ่มสินค้าห้ามว่าง'; end if;
+    insert into public.product_groups(id,name,cover_image)
+    values(v_id,trim(g->>'name'),nullif(g->>'cover_image',''))
+    on conflict(id) do update set name=excluded.name,cover_image=excluded.cover_image,updated_at=now();
+    delete from public.product_group_items where group_id=v_id;
+    insert into public.product_group_items(group_id,product_id)
+      select v_id, value::uuid from jsonb_array_elements_text(coalesce(g->'product_ids','[]'::jsonb)) where true
+      on conflict(product_id) do update set group_id=excluded.group_id;
+  end loop;
+  delete from public.product_groups pg
+   where not exists(select 1 from jsonb_array_elements(coalesce(p_groups,'[]'::jsonb)) x where x->>'id'=pg.id::text);
+end $$;
+
 -- 6) ความปลอดภัย: เจ้าของร้านเท่านั้น ----------------------------------
 do $$
 declare t text;
-  editable text[] := array['categories','products','product_variants','product_fractions','customers','suppliers'];
+  editable text[] := array['categories','products','product_variants','product_fractions','customers','suppliers','product_groups','product_group_items'];
   readonly text[] := array['app_users','product_categories','product_deletions','bills','bill_items','bill_returns',
     'purchase_orders','purchase_order_items','accounts_payable','customer_payments','cash_entries','stock_adjustments','applied_operations'];
 begin
@@ -678,7 +716,7 @@ begin
     execute format('drop policy if exists owner_all on public.%I', t);
     execute format('drop policy if exists owner_read on public.%I', t);
     if t = any(editable) then
-      execute format('grant select, insert, update on public.%I to authenticated', t);
+      execute format('grant select, insert, update, delete on public.%I to authenticated', t);
       execute format('create policy owner_all on public.%I for all to authenticated using (public.is_pos_owner()) with check (public.is_pos_owner())', t);
     else
       execute format('grant select on public.%I to authenticated', t);
@@ -693,7 +731,7 @@ begin
   for f in select p.oid::regprocedure from pg_proc p
     where p.pronamespace = 'public'::regnamespace and p.proname = any(array[
       'touch_updated_at','touch_variant_from_fraction','clear_product_tombstone','pos_schema_version','is_pos_owner','require_owner',
-      'bootstrap_first_owner','replace_product_links','replace_product_fractions','seed_variant_stock','seed_customer_debt','create_sale','process_return',
+      'bootstrap_first_owner','replace_product_links','replace_product_fractions','replace_product_groups','seed_variant_stock','seed_customer_debt','create_sale','process_return',
       'adjust_stock','receive_goods','receive_customer_payment','pay_payable','record_cash_entry','delete_entity','report_summary'])
   loop
     execute format('revoke all on function %s from public, anon', f);
@@ -715,9 +753,9 @@ create policy smart_pos_notes_select on storage.objects for select to authentica
 notify pgrst, 'reload schema';
 commit;
 
--- ตรวจผล: ควรได้ 102 และ 19
+-- ตรวจผล: ควรได้ 104 และ 21
 select public.pos_schema_version() as schema_version,
   (select count(*) from pg_tables where schemaname = 'public' and tablename = any(array[
-    'app_users','categories','products','product_variants','product_fractions','product_categories','product_deletions',
+    'app_users','categories','products','product_variants','product_fractions','product_categories','product_deletions','product_groups','product_group_items',
     'customers','suppliers','bills','bill_items','bill_returns','purchase_orders','purchase_order_items',
     'accounts_payable','customer_payments','cash_entries','stock_adjustments','applied_operations'])) as tables;

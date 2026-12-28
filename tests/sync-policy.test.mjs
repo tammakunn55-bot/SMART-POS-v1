@@ -47,3 +47,11 @@ test('SQL has unique idempotency keys for queued purchase and cash operations', 
   assert.match(sql, /op_ref text not null unique/i);
   assert.match(sql, /client_ref text not null unique/i);
 });
+
+import { getSyncRetryDelay } from '../src/services/sync-policy.js';
+test('sync retry delay grows exponentially and is capped', () => {
+  assert.equal(getSyncRetryDelay(1), 1200);
+  assert.equal(getSyncRetryDelay(2), 2400);
+  assert.equal(getSyncRetryDelay(3), 4800);
+  assert.equal(getSyncRetryDelay(20), 180000);
+});

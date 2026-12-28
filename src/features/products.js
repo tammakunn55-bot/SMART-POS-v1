@@ -107,6 +107,8 @@ export function calculateSellingPrice(cost, profitPercent) {
   return Math.round((costValue * (1 + profitValue / 100)) * 100) / 100;
 }
 
+import { requirePin } from './pin.js';
+
 export function createProducts({
   $, esc, money, newId, roundMoney, debounce, state, addProduct, addCategory,
   saveState, bumpDataVersion, commitOperationState, listQueuedOperations,
@@ -203,6 +205,7 @@ export function createProducts({
     const products = state.products.filter(product => picked.has(product.id));
     const variants = products.flatMap(product => (product.variants || []).filter(variant => variant.active !== false).map(variant => ({ product, variant })));
     if (!variants.length) throw new Error('สินค้าที่เลือกไม่มีรุ่นที่เปิดใช้งาน');
+    if (!await requirePin(state, `ตั้งสต็อก ${variants.length} รายการ`)) return;
     const rollback = captureState(...products);
     const operations = [];
     for (const { variant } of variants) {
@@ -261,6 +264,7 @@ export function createProducts({
     const products = state.products.filter(product => picked.has(product.id) && product.active !== false);
     if (!products.length) return alert('ไม่มีสินค้าที่กำลังขายในรายการที่เลือก');
     if (!confirm(`เลิกขายสินค้า ${products.length} รายการหรือไม่? ประวัติการขายเดิมจะยังคงอยู่`)) return;
+    if (!await requirePin(state, 'เลิกขายสินค้า')) return;
     await setProductsAvailability(products, false);
     picked.clear();
     renderProducts();
@@ -271,7 +275,43 @@ export function createProducts({
     if (!picked.size) return alert('กรุณาติ๊กเลือกสินค้าก่อน');
     await refreshFromServer({ throttleMs: 0 });
     const options = list => list.map(category => `<option value="${esc(category.id)}">${esc(categoryLabel(category))}</option>`).join('');
-    if (kind === 'stock') {
+    if (kind === 'product-group') {
+      const groups = getProductGroups();
+      const groupOptions = groups.map(group => `<option value="${esc(group.id)}">${esc(group.name)} (${(group.productIds || []).length})</option>`).join('');
+      modalForm(`จัดกลุ่มสินค้า (${picked.size} รายการ)`, `
+        <label class="stack">วิธีจัดกลุ่ม<select class="field" name="mode">
+          <option value="create">สร้างกลุ่มใหม่จากสินค้าที่เลือก</option>
+          <option value="add">เพิ่มสินค้าเข้าในกลุ่มเดิม</option>
+          <option value="move">ย้ายสินค้าไปกลุ่มอื่น (นำออกจากกลุ่มเดิม)</option>
+          <option value="remove">นำสินค้าออกจากทุกกลุ่ม</option>
+        </select></label>
+        <label class="stack" data-group-name-wrap>ชื่อกลุ่มใหม่<input class="field" name="name" placeholder="เช่น ข้อต่อ PVC"></label>
+        <label class="stack" data-group-target-wrap>เลือกกลุ่ม<select class="field" name="target"><option value="">— เลือกกลุ่ม —</option>${groupOptions}</select></label>
+        <div class="notice">กลุ่มสินค้าใช้รวมการ์ดหน้าขายเท่านั้น ไม่เปลี่ยนชื่อ SKU ขนาด ราคา หรือสต็อกของแต่ละรุ่น</div>`, async form => {
+        const mode = String(form.get('mode') || 'create');
+        let next = getProductGroups();
+        const ids = [...picked];
+        if (mode === 'remove') {
+          next = next.map(group => ({ ...group, productIds:(group.productIds || []).filter(id => !ids.includes(id)) }));
+        } else if (mode === 'create') {
+          const name = String(form.get('name') || '').trim();
+          if (!name) throw new Error('กรุณาระบุชื่อกลุ่ม');
+          if (next.some(group => normalizeName(group.name) === normalizeName(name))) throw new Error('ชื่อกลุ่มนี้มีอยู่แล้ว');
+          next.push({ id:newId(), name, productIds:ids, imageUrl:'' });
+        } else {
+          const targetId = String(form.get('target') || '');
+          const target = next.find(group => group.id === targetId);
+          if (!target) throw new Error('กรุณาเลือกกลุ่มสินค้า');
+          if (mode === 'move') next = next.map(group => group.id === targetId ? group : ({ ...group, productIds:(group.productIds || []).filter(id => !ids.includes(id)) }));
+          const current = next.find(group => group.id === targetId);
+          current.productIds = [...new Set([...(current.productIds || []), ...ids])];
+        }
+        saveProductGroups(next);
+        picked.clear(); renderProductGroupsSafe(); renderProducts(); renderSaleProducts();
+        alert(mode === 'remove' ? 'นำสินค้าออกจากกลุ่มแล้ว' : 'บันทึกการจัดกลุ่มสินค้าแล้ว');
+      });
+      return;
+    } else if (kind === 'stock') {
       modalForm(`ตั้งจำนวนเริ่มต้น / คงเหลือ (${picked.size} สินค้า)`, `
         <div class="notice">สินค้าที่ตั้งสต็อกแล้วจะปรับยอดคงเหลือทันที ส่วนสินค้าที่เพิ่มใหม่จะบันทึกเป็นสต็อกเริ่มต้น</div>
         <label class="stack">จำนวน<input class="field" name="stock" type="number" min="0" step="any" required></label>`, async form => {
@@ -305,14 +345,52 @@ export function createProducts({
         const name = String(form.get('name')).trim(), ratio = Number(form.get('ratio')), entered = String(form.get('price')).trim();
         if (!name || !(ratio > 0)) throw new Error('กรุณาระบุชื่อและจำนวนให้ถูกต้อง');
         await applyBulk(product => {
-          const variant = (product.variants || []).find(item => item.active !== false);
-          if (!variant || (variant.fractions || []).some(fraction => fraction.name === name)) return false;
-          const price = entered ? Number(entered) : roundMoney(Number(variant.price) / ratio);
-          if (!(price > 0)) return false;
-          variant.fractions = [...(variant.fractions || []), { id:newId(), name, ratio, price, barcode:'' }];
+          const variants = (product.variants || []).filter(item => item.active !== false);
+          if (!variants.length) return false;
+          let added = false;
+          for (const variant of variants) {
+            if ((variant.fractions || []).some(fraction => normalizeName(fraction.name) === normalizeName(name))) continue;
+            const price = entered ? Number(entered) : roundMoney(Number(variant.price) / ratio);
+            if (!Number.isFinite(price) || price < 0) throw new Error('ราคาหน่วยย่อยไม่ถูกต้อง');
+            variant.fractions = [...(variant.fractions || []), { id:newId(), name, ratio, price, barcode:'' }];
+            added = true;
+          }
+          return added;
         });
       });
     }
+  }
+
+  function refreshProductGroupsBar() {
+    const host = $('product-groups-bar');
+    if (!host) return;
+    const groups = getProductGroups();
+    host.innerHTML = groups.length ? groups.map(group => {
+      const count = (group.productIds || []).filter(id => state.products.some(p => p.id === id && p.active !== false)).length;
+      return `<span class="product-group-pill"><b>${esc(group.name)}</b><small>${count} สินค้า</small><button type="button" class="btn small" data-group-edit="${esc(group.id)}">จัดการ</button></span>`;
+    }).join('') : '<span class="muted">ยังไม่มีกลุ่มสินค้า</span>';
+  }
+
+  function manageProductGroup(groupId) {
+    const groups = getProductGroups();
+    const group = groups.find(item => item.id === groupId);
+    if (!group) return;
+    const action = prompt(`จัดการกลุ่ม “${group.name}”\\nพิมพ์ 1 เปลี่ยนชื่อ, 2 นำสินค้าที่เลือกออกจากกลุ่ม, 3 ลบกลุ่ม (ไม่ลบสินค้า)`);
+    if (action === '1') {
+      const name = prompt('ชื่อกลุ่มใหม่', group.name)?.trim();
+      if (!name) return;
+      if (groups.some(item => item.id !== groupId && normalizeName(item.name) === normalizeName(name))) throw new Error('ชื่อกลุ่มซ้ำ');
+      group.name = name;
+    } else if (action === '2') {
+      if (!picked.size) return alert('เลือกสินค้าที่ต้องการนำออกจากกลุ่มก่อน');
+      group.productIds = (group.productIds || []).filter(id => !picked.has(id));
+    } else if (action === '3') {
+      if (!confirm(`ลบกลุ่ม “${group.name}” หรือไม่? สินค้าจะยังอยู่ในระบบ`)) return;
+      saveProductGroups(groups.filter(item => item.id !== groupId));
+      refreshProductGroupsBar(); renderSaleProducts(); return;
+    } else return;
+    saveProductGroups(groups);
+    renderSaleProducts(); refreshProductGroupsBar();
   }
 
   function renderProductFilterOptions() {
@@ -417,7 +495,12 @@ export function createProducts({
     }
   }
 
+  let stockPinUntil = 0; // ยืนยันครั้งเดียวใช้ได้ 5 นาที สำหรับแก้สต็อกทีละรายการ
   async function setStock(product, variant, value, mode, reason) {
+    if (Date.now() > stockPinUntil) {
+      if (!await requirePin(state, 'แก้สต็อก')) { renderProducts(); return; }
+      stockPinUntil = Date.now() + 300000;
+    }
     const rollback = captureState(product);
     const nextStock = mode === 'SET' ? value : Number(variant.stock || 0) + value;
     const operation = variant.stockSeeded ? { type:'adjust-stock', args:{ p_variant_id:variant.id, p_mode:mode, p_value:value, p_reason:reason, p_op_ref:newId() } } : null;
@@ -441,6 +524,7 @@ export function createProducts({
         if (value === Number(variant.stock || 0)) return;
         await setStock(product, variant, value, 'SET', 'แก้จากตารางสินค้า');
       } else if (field === 'status') {
+        if (element.value !== 'active' && !await requirePin(state, 'เลิกขายสินค้า')) return renderProducts();
         product.editRev = (product.editRev || 0) + 1;
         await setProductsAvailability([product], element.value === 'active', { redraw:false });
       } else {
@@ -580,6 +664,7 @@ export function createProducts({
     if (index < 0) return;
     const product = state.products[index];
     if (!confirm(`ลบสินค้า "${product.name || 'ไม่มีชื่อ'}" ออกจากเครื่องและฐานข้อมูลจริงหรือไม่? การลบย้อนกลับไม่ได้ แต่ประวัติการขาย/รับสินค้าจะยังคงอยู่`)) return;
+    if (!await requirePin(state, 'ลบสินค้าถาวร')) return;
 
     const operation = { type:'delete-entity', args:{ p_kind:'product-permanent', p_id:product.id, p_note:'ลบสินค้าจากหน้าจัดการสินค้า' } };
     state.products.splice(index, 1);
@@ -852,6 +937,11 @@ export function createProducts({
     $('bulk-all').onclick = () => { filteredIds.forEach(id => picked.add(id)); renderProducts(); };
     $('bulk-clear').onclick = () => { picked.clear(); renderProducts(); };
     document.querySelectorAll('[data-bulk]').forEach(button => button.onclick = () => openBulk(button.dataset.bulk).catch(error => showError(error)));
+    $('product-groups-bar')?.addEventListener('click', event => {
+      const button = event.target.closest('[data-group-edit]');
+      if (!button) return;
+      try { manageProductGroup(button.dataset.groupEdit); } catch (error) { showError(error); }
+    });
     $('product-add').onclick = addProductDialog;
     $('product-import').onclick = () => $('product-import-file').click();
     $('product-import-file').onchange = async event => {

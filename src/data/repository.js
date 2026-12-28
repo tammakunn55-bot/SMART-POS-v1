@@ -2,18 +2,20 @@
 import { newId, roundMoney } from '../core/config.js';
 import { TABLES, stateGet, stateDelete, readAllLocal, idbWrite, queueList } from './idb.js';
 import { getSupabase } from './supabase.js';
+import { FIELDS, pick, productConflict, productDef, productUnchanged } from '../services/merge.js';
+import { groupsDirty, groupsFromRows, writeGroups } from '../services/group-store.js';
 
 const roundStock = n => Math.round((Number(n) || 0) * 10000) / 10000;
 const LEGACY_STATE_KEY = 'app-state-v1';
 
 // ค่าเล็ก ๆ ที่เก็บรวมใน store "meta" (ตะกร้า, ตั้งค่า, เคอร์เซอร์การดึงข้อมูล ฯลฯ)
 const META_KEYS = [
-  'storeName', 'storeAddress', 'promptPayId', 'ownerId', 'ownerName', 'settings', 'syncPaused',
+  'storeName', 'storeAddress', 'promptPayId', 'ownerId', 'ownerName', 'ownerPinHash', 'settings', 'syncPaused',
   'lastPulledAt', 'pullCursors', 'reportCache', 'cart', 'heldBills', 'pendingReturns'
 ];
 
 const emptyState = () => ({
-  storeName: '', storeAddress: '', promptPayId: '', ownerId: null, ownerName: '',
+  storeName: '', storeAddress: '', promptPayId: '', ownerId: null, ownerName: '', ownerPinHash: '',
   categories: [], products: [], customers: [], suppliers: [],
   bills: [], salesHistory: [], pendingReturns: [], cashEntries: [], purchaseHistory: [], payables: [],
   cart: [], heldBills: [],
@@ -111,6 +113,9 @@ export async function loadLocalState() {
   for (const name of Object.keys(TABLES)) state[name] = data[name] || [];
   state.settings = { preventNegativeStock: false, notificationsEnabled: true, soundEnabled: false, ...(state.settings || {}) };
   state.pullCursors ||= {};
+  // อัปเกรดจากรุ่นเก่า: แถวที่ไม่ได้แก้ค้างอยู่ ถือเป็น base
+  for (const p of state.products) if (!p.syncBase && !p.dirty && p.serverSynced) p.syncBase = productDef(p);
+  for (const name of Object.keys(FIELDS)) for (const row of state[name]) if (!row.syncBase && !row.dirty && row.serverSynced) row.syncBase = pick(row, FIELDS[name]);
   state.cart ||= []; state.heldBills ||= []; state.pendingReturns ||= [];
   bumpDataVersion();
   return state;
@@ -164,8 +169,10 @@ const groupBy = (rows, key) => {
 };
 
 function pendingFromQueue(queue) {
-  const pend = { stock: new Set(), cost: new Set(), deleted: new Map() };
+  const pend = { debt: new Set(), returns: new Set(), stock: new Set(), cost: new Set(), deleted: new Map() };
   for (const operation of queue) {
+    if (operation.type === 'customer-payment' || (operation.type === 'sale' && operation.args?.p_payment_method === 'CREDIT')) pend.debt.add(operation.args.p_customer_id);
+    if (operation.type === 'return') pend.returns.add(operation.args?.p_bill_id);
     if (operation.type === 'delete-entity') {
       const kind = operation.args?.p_kind === 'product-permanent' ? 'product' : operation.args?.p_kind;
       if (!pend.deleted.has(kind)) pend.deleted.set(kind, new Set());
@@ -202,12 +209,12 @@ const mapCustomer = c => ({
 });
 
 // แถวฝั่งเครื่องที่ยังไม่ซิงก์ชนะแถวจากเซิร์ฟเวอร์
-const mergeRow = (remote, local) => (local?.dirty ? { ...remote, ...local } : { ...remote, serverSynced: true, dirty: false });
+const mergeRow = (remote, local, fields) => (local?.dirty ? { ...remote, ...local } : { ...remote, serverSynced: true, dirty: false, ...(fields ? { syncBase: pick(remote, fields) } : {}) });
 
 // ตารางเล็กที่ดึงทั้งตาราง (หมวดหมู่, ผู้จำหน่าย): เซิร์ฟเวอร์เป็นหลัก ยกเว้นแถวที่ยังไม่ซิงก์
-function mergeFull(localRows, remoteRows) {
+function mergeFull(localRows, remoteRows, fields) {
   const localById = new Map((localRows || []).map(row => [row.id, row]));
-  const merged = remoteRows.map(row => mergeRow(row, localById.get(row.id)));
+  const merged = remoteRows.map(row => mergeRow(row, localById.get(row.id), fields));
   const remoteIds = new Set(remoteRows.map(row => row.id));
   for (const local of localRows || []) if (!remoteIds.has(local.id) && (local.dirty || !local.serverSynced)) merged.push(local);
   return merged;
@@ -239,13 +246,15 @@ async function doPull(force) {
   const catalogFull = force || !cursors.products || !cursors.variants || !hasLocalCatalog;
   const customersFull = !cursors.customers;
 
-  const [cats, supps, allProductRows, variantRows, allCustomerRows, deletedProductRows] = await Promise.all([
+  const [cats, supps, allProductRows, variantRows, allCustomerRows, deletedProductRows, groupRows, groupItemRows] = await Promise.all([
     fetchAll(client, 'categories'),
     fetchAll(client, 'suppliers'),
     fetchAll(client, 'products', { since: catalogFull ? null : since('products') }),
     fetchAll(client, 'product_variants', { since: catalogFull ? null : since('variants') }),
     fetchAll(client, 'customers', { since: customersFull ? null : since('customers') }),
-    fetchAll(client, 'product_deletions', { orders: ['product_id'], since: catalogFull || !cursors.productDeletions ? null : since('productDeletions') })
+    fetchAll(client, 'product_deletions', { orders: ['product_id'], since: catalogFull || !cursors.productDeletions ? null : since('productDeletions') }),
+    fetchAll(client, 'product_groups'),
+    fetchAll(client, 'product_group_items', { orders:['group_id','product_id'] })
   ]);
 
   // Refuse an incomplete catalog snapshot. A successful products query with
@@ -325,7 +334,7 @@ async function doPull(force) {
     const local = state.products[indexById.get(p.id)];
     const localVariants = new Map((local?.variants || []).map(v => [v.id, v]));
     // รูปสินค้าเป็นข้อมูลเฉพาะเครื่อง: คงรูป local เดิมไว้แม้ดึงข้อมูลสินค้าจากเซิร์ฟเวอร์ใหม่
-    // ไม่ใช้ p.image_url เพราะระบบนี้ไม่เก็บหรืออ่านรูปสินค้าจาก Supabase
+    // ไม่ใช้ p.cover_image เพราะระบบนี้ไม่เก็บหรืออ่านรูปสินค้าจาก Supabase
     const localImage = local?.imageRemoved ? '' : (local?.imageLocalData || (String(local?.imageUrl || '').startsWith('data:') ? local.imageUrl : ''));
     const remote = {
       id: p.id, code: p.sku || '', name: p.name,
@@ -337,11 +346,13 @@ async function doPull(force) {
       }),
       serverSynced: true, dirty: false, serverUpdatedAt: p.updated_at
     };
+    remote.syncBase = productDef(remote);
     let merged = remote;
-    if (local?.dirty) {
+    if (local?.dirty && !productUnchanged(local.syncBase, local)) {
       // หากมีผู้ใช้อุปกรณ์อื่นแก้แถวสินค้า หลังจากเครื่องนี้ดึงข้อมูลครั้งล่าสุด
       // ห้ามเลือกเขียนทับให้อัตโนมัติ: เก็บ snapshot ฝั่งเซิร์ฟเวอร์ไว้ให้เจ้าของตัดสินใจ
-      const serverChanged = !!(local.serverSynced && local.serverUpdatedAt && local.serverUpdatedAt !== p.updated_at);
+      const serverChanged = local.syncBase ? productConflict(local.syncBase, local, remote)
+        : !!(local.serverSynced && local.serverUpdatedAt && local.serverUpdatedAt !== p.updated_at);
       if (serverChanged) {
         merged = { ...local, syncConflict: {
           kind: 'product', detectedAt: Date.now(), localServerUpdatedAt: local.serverUpdatedAt,
@@ -375,7 +386,9 @@ async function doPull(force) {
       const definitionFields = ['name','barcode','sku','price','costPrice','active'];
       const definitionChanged = definitionFields.some(field => String(lv[field] ?? '') !== String(rv[field] ?? '')) ||
         JSON.stringify((lv.fractions || []).map(f => [f.id,f.name,f.ratio,f.price,f.barcode])) !== JSON.stringify((rv.fractions || []).map(f => [f.id,f.name,f.ratio,f.price,f.barcode]));
-      if (local.dirty && definitionChanged) {
+      const candidate = { ...local, variants: local.variants.map(item => item.id === v.id ? rv : item) };
+      const clash = local.syncBase ? productConflict(local.syncBase, local, candidate) : definitionChanged;
+      if (local.dirty && clash) {
         const remoteSnapshot = { ...local, variants: local.variants.map(item => item.id === v.id ? rv : item), dirty:false, serverSynced:true };
         local.syncConflict = {
           kind:'variant', detectedAt:Date.now(), localServerUpdatedAt:lv.updatedAt || null,
@@ -385,6 +398,7 @@ async function doPull(force) {
         local.variants[at] = local.dirty
           ? { ...rv, ...lv, stock: pend.stock.has(v.id) ? lv.stock : rv.stock, openingStock: rv.openingStock, stockSeeded: rv.stockSeeded, updatedAt:rv.updatedAt }
           : rv;
+        if (!local.dirty) local.syncBase = productDef(local);
       }
     }
     touchedProducts.set(local.id, local);
@@ -407,7 +421,12 @@ async function doPull(force) {
   for (const row of customerRows) {
     if (pend.isDeleted('customer', row.id)) continue;
     customerSeen.add(row.id);
-    const merged = mergeRow(mapCustomer(row), state.customers[custIndex.get(row.id)]);
+    const held = state.customers[custIndex.get(row.id)];
+    const remoteCustomer = mapCustomer(row);
+    const merged = mergeRow(remoteCustomer, held, FIELDS.customers);
+    // ยอดหนี้ยึดเซิร์ฟเวอร์ ยกเว้นมีบิล/รับชำระ/คืนสินค้าค้างส่ง
+    const debtPending = held && (pend.debt.has(row.id) || (state.salesHistory || []).some(b => b.customer_id === row.id && pend.returns.has(b.id)));
+    merged.debt = debtPending || (held && !remoteCustomer.debtSeeded && !held.debtSeeded) ? held.debt : remoteCustomer.debt;
     if (custIndex.has(row.id)) state.customers[custIndex.get(row.id)] = merged;
     else custIndex.set(row.id, state.customers.push(merged) - 1);
     touchedCustomers.set(row.id, merged);
@@ -425,12 +444,18 @@ async function doPull(force) {
   const beforeSuppliers = JSON.stringify(state.suppliers);
   state.categories = mergeFull(state.categories, cats.filter(c => !pend.isDeleted('category', c.id)).map(c => ({
     id: c.id, parentId: c.parent_id || null, name: c.name, icon: c.icon, color: c.color, displayOrder: c.display_order, serverSynced: true, dirty: false
-  })));
+  })), FIELDS.categories);
   state.suppliers = mergeFull(state.suppliers, supps.filter(s => !pend.isDeleted('supplier', s.id)).map(s => ({
     id: s.id, name: s.name, phone: s.phone || '', address: s.address || '', serverSynced: true, dirty: false
-  })));
+  })), FIELDS.suppliers);
   const categoriesChanged = JSON.stringify(state.categories) !== beforeCategories;
   const suppliersChanged = JSON.stringify(state.suppliers) !== beforeSuppliers;
+  // กลุ่มสินค้า: ถ้ามีการแก้ค้างอยู่ ให้รอบซิงก์เป็นผู้รวมข้อมูล
+  try {
+    if (!groupsDirty()) { const groups = groupsFromRows(groupRows, groupItemRows); writeGroups(groups, { base: groups, dirty: false }); }
+  } catch (error) {
+    throw new Error(`บันทึกกลุ่มสินค้าลงเครื่องไม่สำเร็จ: ${error.message || error}`);
+  }
 
   const next = { ...cursors };
   for (const [key, rows] of [['products', allProductRows], ['variants', variantRows], ['customers', allCustomerRows], ['productDeletions', deletedProductRows]]) {
@@ -656,7 +681,6 @@ export function prepareLocalSale({ billNumber, method, customerId, discount, use
   const touchedCustomers = [];
   if (customer) {
     customer.debt = roundMoney(Number(customer.debt || 0) + totals.total);
-    customer.dirty = true;
     touchedCustomers.push(customer);
   }
   const changedProducts = [...touchedProducts.values()];

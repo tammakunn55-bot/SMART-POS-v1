@@ -11,7 +11,7 @@ function setup(pending = [], failRestore = false) {
   const state = { ownerId:'o', ownerPinHash:'h', products:[], categories:[] };
   const noop = () => {};
   const backup = createBackup({
-    $:() => null, TABLES:{ products:'id', categories:'id' }, state,
+    confirmOwner:async () => true, $:() => null, TABLES:{ products:'id', categories:'id' }, state,
     queueList:async () => [...queue],
     restoreStateAndQueue:async operations => {
       if (failRestore) throw new Error('local database write failed');

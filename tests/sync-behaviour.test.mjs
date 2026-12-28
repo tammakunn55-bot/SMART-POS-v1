@@ -10,13 +10,14 @@ import { hashOwnerPin } from '../src/data/supabase.js';
 // โหลด sync-engine ตัวจริง โดยแทนฐานข้อมูลและ IndexedDB ด้วยของจำลอง
 const root = await mkdtemp(join(tmpdir(), 'pos-sync-'));
 await mkdir(join(root, 'services')); await mkdir(join(root, 'data'));
-for (const name of ['sync-engine.js', 'sync-policy.js']) await copyFile(fileURLToPath(new URL(`../src/services/${name}`, import.meta.url)), join(root, 'services', name));
+for (const name of ['sync-engine.js', 'sync-policy.js', 'merge.js', 'group-store.js']) await copyFile(fileURLToPath(new URL(`../src/services/${name}`, import.meta.url)), join(root, 'services', name));
 await writeFile(join(root, 'package.json'), '{"type":"module"}');
 await writeFile(join(root, 'data/supabase.js'), 'export const getSupabase = async () => globalThis.fake.client;');
 await writeFile(join(root, 'data/repository.js'), 'export const getState = () => globalThis.fake.state; export const saveState = async () => {};');
 await writeFile(join(root, 'data/idb.js'), `export const queueList = async () => [...globalThis.fake.queue];
 export const queueAdd = async x => x; export const queueUpdate = async () => {};
 export const queueDelete = async id => { globalThis.fake.queue = globalThis.fake.queue.filter(x => x.id !== id); };`);
+globalThis.localStorage = { getItem:() => null, setItem() {}, removeItem() {} };
 Object.defineProperty(globalThis, 'navigator', { value:{ onLine:true }, configurable:true });
 const { flushSync } = await import(pathToFileURL(join(root, 'services/sync-engine.js')));
 

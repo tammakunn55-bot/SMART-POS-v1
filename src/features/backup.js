@@ -1,8 +1,9 @@
+import { requirePin } from './pin.js';
 import { backupParts, joinBackupParts } from './backup-stream.js';
 import { captureState } from '../data/state-rollback.js';
 // สำรองและกู้คืนข้อมูล
 // รับสิ่งที่ต้องใช้ผ่านพารามิเตอร์ (dependency injection) ไม่อ้างตัวแปรของ app.js โดยตรง
-export function createBackup({ $, TABLES, bumpDataVersion, getProductGroups, pauseSync, productManagement, queueList, refreshReportsIfVisible, renderCart, renderCategories, renderCustomers, renderSettings, renderSaleProducts, restoreStateAndQueue, safeSync, saveProductGroups, state, todayKey }) {
+export function createBackup({ $, TABLES, bumpDataVersion, getProductGroups, pauseSync, productManagement, queueList, refreshReportsIfVisible, renderCart, renderCategories, renderCustomers, renderSettings, renderSaleProducts, restoreStateAndQueue, safeSync, saveProductGroups, state, todayKey, confirmOwner = requirePin }) {
 let backupBusy = false;
 let session = null;
 let ready = null;
@@ -27,7 +28,7 @@ async function downloadBackup() {
   try {
     if (!session) {
       const queue = await queueList();
-      const payload = { format:'SMART-POS-BACKUP', version:100, exportedAt:new Date().toISOString(), state, productGroups:getProductGroups(), queue };
+      const payload = { format:'SMART-POS-BACKUP', version:100, exportedAt:new Date().toISOString(), state:{ ...state, ownerPinHash:'' }, productGroups:getProductGroups(), queue };
       session = { index:0, id:todayKey() + '-' + Date.now(), iterator:backupParts(payload) };
     }
     const result = await session.iterator.next();
@@ -46,6 +47,7 @@ async function restoreBackup(file) {
   const backup = JSON.parse(await input.text());
   if (backup?.format !== 'SMART-POS-BACKUP' || !backup.state || !Array.isArray(backup.state.products) || !Array.isArray(backup.state.categories)) throw new Error('ไฟล์สำรองไม่ใช่รูปแบบ SMART-POS ที่รองรับ');
   if (!confirm('กู้คืนข้อมูลจากไฟล์นี้หรือไม่? ข้อมูลปัจจุบันในเครื่องจะถูกแทนที่ แต่ข้อมูลบน Supabase จะไม่ถูกลบ')) return;
+  if (state.ownerPinHash && !await confirmOwner(state, 'กู้คืนข้อมูล')) return;
   const wasSyncPaused = state.syncPaused === true;
   if (pauseSync) await pauseSync();
   else state.syncPaused = true;
@@ -56,8 +58,10 @@ async function restoreBackup(file) {
   const currentOwnerId = state.ownerId;
   const restored = structuredClone(backup.state);
   const rollback = captureState(state);
+  const rollbackPin = state.ownerPinHash;
   Object.assign(state, restored);
   state.ownerId = currentOwnerId || restored.ownerId;
+  state.ownerPinHash = rollbackPin;
   state.syncPaused = true;
   // Restore is local recovery, not an instruction to overwrite Supabase.
   // Preserve sync and stock-seeding metadata from the backup; do not mark every

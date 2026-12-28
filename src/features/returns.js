@@ -1,3 +1,4 @@
+import { requirePin } from './pin.js';
 import { captureState } from '../data/state-rollback.js';
 // คืนสินค้าและคืนเงินจากบิลขาย
 export function createReturns({ state, modalForm, esc, todayKey, getDeviceId, commitOperationState, saveState, reportsFeature, renderSaleProducts, safeSync, refreshFromServer, refreshReportsIfVisible, money }) {
@@ -19,6 +20,7 @@ async function returnBill(billId) {
       if (quantity > 0) returnItems.push({ bill_item_id:item.id, variant_id:item.variant_id, fraction_id:item.fraction_id, quantity });
     }
     if (!returnItems.length) throw new Error('กรุณาระบุจำนวนสินค้าที่ต้องการคืน');
+    if (!await requirePin(state, 'คืนสินค้า')) throw new Error('ยกเลิกการคืนสินค้า');
     const at = new Date().toISOString();
     const returnRef = `R-${todayKey().replaceAll('-','')}-${getDeviceId().slice(0,8)}-${Date.now().toString(36)}`;
     const args = { p_bill_id:bill.id, p_items:returnItems, p_full_return:false, p_return_ref:returnRef, p_at:at };

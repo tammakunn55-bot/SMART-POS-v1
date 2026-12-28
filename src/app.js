@@ -9,6 +9,9 @@ import { createCashManagement } from './features/cash-management.js';
 import { createCart } from './features/cart.js';
 import { showError, logError, getErrors, clearErrors, onErrorsChange } from './services/error-log.js';
 import { APP_VERSION, SCHEMA_VERSION, money, newId, roundMoney, todayKey } from './core/config.js';
+import { clearGroups, groupsDirty, readGroups, writeGroups } from './services/group-store.js';
+import { productDef } from './services/merge.js';
+import { requirePin } from './features/pin.js';
 import { loadLocalState, saveState, restoreStateAndQueue, getState, pullMasterData, addProduct, addCustomer, addSupplier, addCategory, addToCart, cartTotals, prepareLocalSale, commitSaleTransaction, commitOperationState, getDataVersion, bumpDataVersion, pruneSyncedBills, validateCartQuantity } from './data/repository.js';
 import { getSupabaseConfig, saveSupabaseConfig, getSupabase, getSession, signIn, signOut, bootstrapOwner } from './data/supabase.js';
 import { getDeviceId } from './core/device.js';
@@ -33,14 +36,8 @@ let ownerId = null;
 const debounce = (fn, ms) => { let timer; return (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), ms); }; };
 let toastTimer;
 
-const GROUP_STORAGE_KEY = 'smart-pos-product-groups';
-function getProductGroups() {
-  try { return JSON.parse(localStorage.getItem(GROUP_STORAGE_KEY) || '[]'); }
-  catch { return []; }
-}
-function saveProductGroups(groups) {
-  localStorage.setItem(GROUP_STORAGE_KEY, JSON.stringify(groups));
-}
+const getProductGroups = readGroups;
+const saveProductGroups = groups => writeGroups(groups, { dirty: true });
 
 function notify(message, type = 'success') {
   if (type === 'warning') playSoundEffect('warning', state.settings.soundEnabled);
@@ -114,6 +111,7 @@ function renderSettings() {
   $('category-list').innerHTML = state.categories.map(c => `<div class="row between card" style="padding:9px 11px"><span>${c.parentId ? '↳ ' : ''}${esc(c.icon || '📁')} ${esc(c.name)}</span><button class="btn small danger" data-del-cat="${esc(c.id)}">ลบ</button></div>`).join('') || '<div class="muted">ยังไม่มีหมวดหมู่</div>';
   $('category-list').querySelectorAll('[data-del-cat]').forEach(button => button.addEventListener('click', async () => {
     if (!confirm('ลบหมวดหมู่นี้? สินค้าจะไม่ถูกลบ')) return;
+    if (!await requirePin(state, 'ลบหมวดหมู่')) return;
     const id = button.dataset.delCat;
     state.categories = state.categories.filter(c => c.id !== id).map(c => c.parentId === id ? {...c,parentId:null,dirty:true} : c);
     const touchedProducts = [];
@@ -129,6 +127,9 @@ function renderSettings() {
 async function factoryResetKeepOwner() {
   const input = prompt('คำเตือน: การคืนค่าเริ่มต้นจะลบข้อมูลทั้งหมดในเครื่อง (สินค้า, หมวดหมู่, กลุ่มสินค้า, ลูกค้า, ผู้จำหน่าย, บิล, ประวัติการขาย, รายการเงินสด และคิวซิงก์)\n\nระบบจะคงไว้เฉพาะบัญชีเจ้าของร้านเท่านั้น\nพิมพ์คำว่า RESET เพื่อยืนยัน:');
   if (!input || input.trim().toUpperCase() !== 'RESET') return;
+  const unsent = (await queueList()).length + ['products','categories','customers','suppliers'].reduce((n, key) => n + state[key].filter(row => row.dirty || !row.serverSynced).length, 0) + (groupsDirty() ? 1 : 0);
+  if (unsent) return alert(`ยังมีข้อมูลไม่ได้ส่งขึ้นเซิร์ฟเวอร์ ${unsent} รายการ กรุณาซิงก์ให้ครบก่อนคืนค่าเริ่มต้น`);
+  if (!await requirePin(state, 'คืนค่าเริ่มต้น')) return;
 
   const preservedOwnerId = state.ownerId;
   const preservedOwnerName = state.ownerName || '';
@@ -152,7 +153,7 @@ async function factoryResetKeepOwner() {
   state.ownerName = preservedOwnerName;
 
   saleCatalog.clearSelection();
-  localStorage.removeItem(GROUP_STORAGE_KEY);
+  clearGroups();
   await queueClear();
   bumpDataVersion();
   await saveState({
@@ -221,6 +222,8 @@ async function openSyncFailureManager() {
   list.querySelectorAll('[data-discard]').forEach(button => button.onclick = async () => {
     const operation = operations.find(item => item.id === button.dataset.discard);
     if (!operation || !confirm('ยกเลิกรายการนี้หรือไม่? รายการจะไม่ถูกส่งไป Supabase')) return;
+    if (operation.type === 'sale' && !confirm('บิลนี้อาจรับเงินและส่งของไปแล้ว การยกเลิกจะลบบิลออกจากเครื่อง ยืนยันหรือไม่?')) return;
+    if (!await requirePin(state, 'ยกเลิกรายการค้างส่ง')) return;
     const changes = { products:new Map(), customers:new Map(), salesHistory:new Map(), del:{ bills:[], cashEntries:[] } };
     const stockOf = (variantId) => {
       const product = state.products.find(p => p.variants.some(v => v.id === variantId));
@@ -246,7 +249,7 @@ async function openSyncFailureManager() {
       changes.del.cashEntries.push(operation.localId);
     } else if (operation.type === 'customer-payment') {
       const customer = state.customers.find(row => row.id === operation.args.p_customer_id);
-      if (customer) { customer.debt = roundMoney(Number(customer.debt || 0) + Number(operation.args.p_amount || 0)); customer.dirty = true; changes.customers.set(customer.id, customer); }
+      if (customer) { customer.debt = roundMoney(Number(customer.debt || 0) + Number(operation.args.p_amount || 0)); changes.customers.set(customer.id, customer); }
       state.cashEntries = state.cashEntries.filter(row => row.id !== operation.localId);
       changes.del.cashEntries.push(operation.localId);
     } else if (operation.type === 'return') {
@@ -291,6 +294,7 @@ async function openProductConflictManager() {
     if (!product || !remote || !confirm(`แทนที่ข้อมูลในเครื่องด้วยข้อมูลเซิร์ฟเวอร์ของ ${product.name} ใช่หรือไม่?`)) return;
     for (const key of Object.keys(product)) if (!(key in remote)) delete product[key];
     Object.assign(product, remote); delete product.syncConflict;
+    product.syncBase = productDef(remote);
     await saveState({ products:[product], meta:false });
     bumpDataVersion(); renderCategories(); renderSaleProducts(); productManagement.renderProducts();
     await openProductConflictManager();
@@ -298,6 +302,8 @@ async function openProductConflictManager() {
   list.querySelectorAll('[data-conflict-local]').forEach(button => button.onclick = async () => {
     const product = state.products.find(item => item.id === button.dataset.conflictLocal);
     if (!product || !confirm(`ยืนยันเก็บข้อมูลเครื่องนี้ของ ${product.name} และส่งขึ้นไปแทนข้อมูลบนเซิร์ฟเวอร์หรือไม่?`)) return;
+    if (!await requirePin(state, 'เขียนทับข้อมูลเซิร์ฟเวอร์')) return;
+    if (product.syncConflict?.remote) { product.syncBase = productDef(product.syncConflict.remote); product.serverUpdatedAt = product.syncConflict.remote.serverUpdatedAt; }
     delete product.syncConflict; product.dirty = true; product.serverSynced = true; product.editRev = (product.editRev || 0) + 1;
     await saveState({ products:[product], meta:false });
     await safeSync();
@@ -393,7 +399,7 @@ async function startApp() {
     if (schemaCheck.error) {
       if (state.ownerId && isNetworkError(String(schemaCheck.error.message || schemaCheck.error))) offlineMode = true;
       else throw schemaCheck.error;
-    } else if (Number(schemaCheck.data) !== SCHEMA_VERSION) throw new Error(`เวอร์ชันฐานข้อมูลไม่ตรงกับ SMART-POS v${APP_VERSION} (ได้รับ ${schemaCheck.data} ต้องเป็น ${SCHEMA_VERSION}) โปรดตรวจสอบ SQL Setup ให้คืนค่า schema version 102`);
+    } else if (Number(schemaCheck.data) !== SCHEMA_VERSION) throw new Error(`เวอร์ชันฐานข้อมูลไม่ตรงกับ SMART-POS v${APP_VERSION} (ได้รับ ${schemaCheck.data} ต้องเป็น ${SCHEMA_VERSION}) โปรดติดตั้ง SQL Setup schema version 104`);
     if (!offlineMode) {
       const ownerCheck = await client.rpc('is_pos_owner');
       if (ownerCheck.error) {
@@ -407,11 +413,12 @@ async function startApp() {
         await bootstrapOwner(name, pin);
       }
       if (!offlineMode) {
-        const owner = await client.from('app_users').select('id,name').eq('auth_user_id', session.user.id).single();
+        const owner = await client.from('app_users').select('id,name,pin_hash').eq('auth_user_id', session.user.id).single();
         if (owner.error) throw owner.error;
         ownerId = owner.data.id;
         state.ownerId = ownerId;
         state.ownerName = owner.data.name || '';
+        state.ownerPinHash = owner.data.pin_hash || '';
         await saveState();
       }
     }
@@ -614,8 +621,7 @@ async function init() {
   window.addEventListener('offline', setNetworkState);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && $('app-shell') && !$('app-shell').classList.contains('hidden')) safeSync().then(() => refreshFromServer()); });
   setNetworkState();
-  // ลองส่งรายการค้างซ้ำทุก 1 นาที ไม่ต้องรอให้ผู้ใช้กดหรือเน็ตหลุดแล้วกลับมา
-  setInterval(() => { if (!document.hidden && !$('app-shell').classList.contains('hidden')) safeSync(); }, 60000);
+  // ไม่ใช้ polling: ซิงก์เมื่อออนไลน์/กลับมา foreground หรือเมื่อมีการบันทึกรายการ
   navigator.storage?.persist?.().catch(() => {});
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('./service-worker.js').catch(error => console.warn('Service Worker unavailable:', error));
   try { if (await getSession()) await startApp(); } catch (error) { showMessage(error.message || String(error), true); }

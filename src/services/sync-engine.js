@@ -2,13 +2,30 @@
 import { getSupabase } from '../data/supabase.js';
 import { getState, saveState } from '../data/repository.js';
 import { queueAdd, queueDelete, queueList, queueUpdate } from '../data/idb.js';
-import { describeSyncError, isRetryableSyncError } from './sync-policy.js';
+import { FIELDS, mergeFields, mergeGroups, pick, productConflict, productDef, productUnchanged } from './merge.js';
+import { groupsDirty, groupsFromRows, readGroupBase, readGroups, writeGroups } from './group-store.js';
+import { describeSyncError, getSyncRetryDelay, isRetryableSyncError } from './sync-policy.js';
 
 let running = false;
 let again = false;
 let lastError = '';
 const pauseWaiters = [];
 const SYNC_CHUNK_SIZE = 100;
+const CIRCUIT_THRESHOLD = 5;
+const CIRCUIT_COOLDOWN_MS = 180000;
+let consecutiveTransientFailures = 0;
+let circuitUntil = 0;
+let retryTimer = null;
+
+function scheduleRetry(delayMs) {
+  if (retryTimer) clearTimeout(retryTimer);
+  if (!Number.isFinite(delayMs) || delayMs < 0) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    if (navigator.onLine && !getState().syncPaused) flushSync().catch(() => {});
+  }, delayMs);
+}
+
 export async function enqueueOperation(operation) { return queueAdd(operation); }
 
 const one = row => (row ? [row] : []);
@@ -30,18 +47,114 @@ async function fetchUpdatedAt(client, table, ids) {
   return versions;
 }
 
+async function fetchRows(client, table, column, ids) {
+  const rows = [];
+  for (let i = 0; i < ids.length; i += 50) {
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await client.from(table).select('*').in(column, ids.slice(i, i + 50))
+        .order(table === 'product_categories' ? 'category_id' : 'id').order(column).range(from, from + 999);
+      if (error) throw error;
+      rows.push(...(data || []));
+      if ((data?.length || 0) < 1000) break;
+    }
+  }
+  return rows;
+}
+
+// ตรวจกับเซิร์ฟเวอร์ก่อนส่ง: คืนเฉพาะสินค้าที่ส่งได้โดยไม่ทับการแก้ของเครื่องอื่น
+async function checkProducts(client, candidates) {
+  const known = candidates.filter(p => p.serverSynced);
+  if (!known.length) return candidates;
+  const ids = known.map(p => p.id);
+  const rows = await fetchRows(client, 'products', 'id', ids);
+  const variants = await fetchRows(client, 'product_variants', 'product_id', ids);
+  const links = await fetchRows(client, 'product_categories', 'product_id', ids);
+  const fractions = variants.length ? await fetchRows(client, 'product_fractions', 'variant_id', variants.map(v => v.id)) : [];
+  const byId = new Map(rows.map(r => [r.id, r]));
+  const ready = candidates.filter(p => !p.serverSynced);
+  const touched = [];
+  for (const local of known) {
+    const row = byId.get(local.id);
+    if (!row) { local.dirty = false; touched.push(local); continue; } // ถูกลบจากเครื่องอื่น: ไม่สร้างกลับ
+    const server = {
+      ...local, name: row.name, code: row.sku || '', minStockAlert: Number(row.min_stock_alert || 0), active: row.is_active !== false,
+      categoryIds: links.filter(l => l.product_id === row.id).map(l => l.category_id),
+      variants: variants.filter(v => v.product_id === row.id).map(v => ({
+        id: v.id, name: v.variant_name, barcode: v.barcode || '', sku: v.sku || '', price: Number(v.price), costPrice: Number(v.cost_price),
+        active: v.is_active !== false, stock: Number(v.stock_quantity), stockSeeded: !!v.stock_seeded, updatedAt: v.updated_at,
+        fractions: fractions.filter(f => f.variant_id === v.id).map(f => ({ id: f.id, name: f.fraction_name, ratio: Number(f.quantity_ratio), price: Number(f.price), barcode: f.barcode || '' }))
+      })),
+      dirty: false, serverUpdatedAt: row.updated_at
+    };
+    delete server.syncConflict;
+    server.syncBase = productDef(server);
+    // ข้อมูลจากรุ่นเก่าที่ยังไม่มี base: ใช้เวลาแก้ไขของแถวสินค้าแทน
+    const legacyConflict = !local.syncBase && local.serverUpdatedAt && local.serverUpdatedAt !== row.updated_at;
+    if (legacyConflict || productConflict(local.syncBase, local, server)) {
+      local.syncConflict = { kind: 'product', detectedAt: Date.now(), remoteServerUpdatedAt: row.updated_at, remote: server };
+      touched.push(local);
+    } else if (productUnchanged(local.syncBase, local)) { local.dirty = false; touched.push(local); }
+    else ready.push(local);
+  }
+  if (touched.length) await saveState({ products: touched, meta: false });
+  return ready;
+}
+
+// รวมค่าที่แก้ในเครื่องกับค่าล่าสุดบนเซิร์ฟเวอร์ ก่อนส่งหมวดหมู่/ลูกค้า/ผู้จำหน่าย
+async function mergeWithServer(client, table, rows, fromRow) {
+  const known = rows.filter(r => r.serverSynced);
+  if (!known.length) return rows;
+  const server = new Map((await fetchRows(client, table, 'id', known.map(r => r.id))).map(r => [r.id, fromRow(r)]));
+  return rows.filter(local => {
+    if (!local.serverSynced) return true;
+    const remote = server.get(local.id);
+    if (!remote) { local.dirty = false; return false; }
+    Object.assign(local, mergeFields(local.syncBase, local, remote, FIELDS[table]));
+    return true;
+  });
+}
+
+async function syncGroups(client) {
+  if (!groupsDirty()) return false; // ไม่ได้แก้ = ไม่ส่ง กันเครื่องที่ข้อมูลเก่า/ว่างไปทับ
+  const sent = readGroups();
+  const read = async (table, order) => {
+    const rows = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await client.from(table).select('*').order(order).range(from, from + 999);
+      if (error) throw error;
+      rows.push(...(data || []));
+      if ((data?.length || 0) < 1000) return rows;
+    }
+  };
+  const remote = groupsFromRows(await read('product_groups', 'id'), await read('product_group_items', 'product_id'));
+  const merged = mergeGroups(readGroupBase(), sent, remote);
+  const onServer = new Set(remote.flatMap(g => g.productIds));
+  for (const p of getState().products) if (p.serverSynced) onServer.add(p.id);
+  const waiting = new Set(getState().products.filter(p => !p.serverSynced).map(p => p.id));
+  const payload = merged.map(g => ({ id: g.id, name: g.name.trim(), cover_image: g.imageUrl || null, product_ids: g.productIds.filter(id => onServer.has(id)) }));
+  const { error } = await client.rpc('replace_product_groups', { p_groups: payload });
+  if (error) throw error;
+  const pushed = payload.map(g => ({ id: g.id, name: g.name, imageUrl: g.cover_image || '', productIds: g.product_ids }));
+  const current = readGroups(); // ผู้ใช้อาจแก้ระหว่างส่ง
+  const next = mergeGroups(sent, current, merged);
+  const pending = JSON.stringify(current) !== JSON.stringify(sent) || merged.some(g => g.productIds.some(id => waiting.has(id)));
+  writeGroups(next, { base: pushed, dirty: pending });
+  return true;
+}
+
 // ส่งข้อมูลหลักที่แก้ในเครื่องขึ้นเซิร์ฟเวอร์ แล้วบันทึกเฉพาะแถวที่สถานะเปลี่ยน
 // คืนค่า true ถ้ามีการส่งอะไรขึ้นไปจริง
 async function syncMasterData(client) {
   const state = getState();
   let sentAny = false;
   let categoryError = null;
-  const dirtyCategories = state.categories.filter(c => c.dirty || !c.serverSynced).sort((a, b) => Number(!!a.parentId) - Number(!!b.parentId));
-  const dirtyProducts = state.products.filter(p => (p.dirty || !p.serverSynced) && !p.syncConflict);
-  const dirtyCustomers = state.customers.filter(c => c.dirty || !c.serverSynced);
-  const dirtySuppliers = state.suppliers.filter(s => s.dirty || !s.serverSynced);
+  let dirtyCategories = state.categories.filter(c => c.dirty || !c.serverSynced).sort((a, b) => Number(!!a.parentId) - Number(!!b.parentId));
+  let dirtyProducts = state.products.filter(p => (p.dirty || !p.serverSynced) && !p.syncConflict);
+  let dirtyCustomers = state.customers.filter(c => c.dirty || !c.serverSynced);
+  let dirtySuppliers = state.suppliers.filter(s => s.dirty || !s.serverSynced);
 
   if (dirtyCategories.length) {
+    dirtyCategories = await mergeWithServer(client, 'categories', dirtyCategories, r => ({ name: r.name, parentId: r.parent_id, icon: r.icon, color: r.color, displayOrder: r.display_order }));
     const rows = dirtyCategories.map((c, i) => ({ id: c.id, parent_id: c.parentId || null, name: c.name, icon: c.icon || '📁', color: c.color || '#4f46e5', display_order: c.displayOrder ?? i + 1 }));
     try {
       await upsertChunks(client, 'categories', rows);
@@ -49,11 +162,12 @@ async function syncMasterData(client) {
       categoryError = new Error(`ซิงก์หมวดหมู่ไม่สำเร็จ: ${describeSyncError(error)}`);
     }
     if (!categoryError) {
-      for (const category of dirtyCategories) { category.dirty = false; category.serverSynced = true; }
+      for (const category of dirtyCategories) { category.dirty = false; category.serverSynced = true; category.syncBase = pick(category, FIELDS.categories); }
       await saveState({ categories: dirtyCategories, meta: false });
       sentAny = true;
     }
   }
+  dirtyProducts = await checkProducts(client, dirtyProducts);
   if (dirtyProducts.length) {
     // ส่ง snapshot คงที่: ถ้าผู้ใช้แก้สินค้าในระหว่างซิงก์ จะไม่ปะปนข้อมูลคนละรุ่นในคำขอเดียว
     const sentSnapshots = new Map(dirtyProducts.map(product => [product, structuredClone(product)]));
@@ -106,21 +220,28 @@ async function syncMasterData(client) {
     const fractions = dirtyProducts.flatMap(product => (sentSnapshots.get(product).variants || []).flatMap(variant => (variant.fractions || []).map(fraction => ({
       id:fraction.id, variant_id:variant.id, fraction_name:fraction.name, quantity_ratio:Number(fraction.ratio), price:Number(fraction.price || 0), barcode:fraction.barcode || null
     }))));
-    if (fractions.length) await upsertChunks(client, 'product_fractions', fractions);
+    // แทนที่หน่วยย่อยทั้งชุดของรุ่นที่ส่ง: หน่วยที่ลบในเครื่องจะถูกลบบนเซิร์ฟเวอร์ด้วย
+    for (let i = 0; i < variantIds.length; i += 100) {
+      const chunk = variantIds.slice(i, i + 100), wanted = new Set(chunk);
+      const { error: fractionError } = await client.rpc('replace_product_fractions', { p_variant_ids: chunk, p_fractions: fractions.filter(f => wanted.has(f.variant_id)) });
+      if (fractionError) throw fractionError;
+    }
 
     for (const product of dirtyProducts) {
       product.dirty = (product.editRev || 0) !== sentRevisions.get(product);
       product.serverSynced = true;
       // ไม่แก้ imageUrl/imageLocalData ที่อยู่ในเครื่อง และไม่เก็บ URL รูปจากเซิร์ฟเวอร์
       product.imageRemoteUrl = '';
+      product.syncBase = productDef(sentSnapshots.get(product));
       if (!product.dirty) for (const variant of product.variants || []) delete variant.costEdited;
     }
     await saveState({ products:dirtyProducts, meta:false });
     sentAny = true;
   }
   if (dirtyCustomers.length) {
+    dirtyCustomers = await mergeWithServer(client, 'customers', dirtyCustomers, r => ({ name: r.name, phone: r.phone || '', address: r.address || '', creditLimit: Number(r.credit_limit), active: r.is_active !== false }));
     await upsertChunks(client, 'customers', dirtyCustomers.map(c => ({ id: c.id, name: c.name, phone: c.phone || null, address: c.address || null, credit_limit: Number(c.creditLimit || 0), is_active: c.active !== false })));
-    for (const customer of dirtyCustomers) { customer.dirty = false; customer.serverSynced = true; }
+    for (const customer of dirtyCustomers) { customer.dirty = false; customer.serverSynced = true; customer.syncBase = pick(customer, FIELDS.customers); }
     await saveState({ customers: dirtyCustomers, meta: false });
     sentAny = true;
   }
@@ -133,8 +254,9 @@ async function syncMasterData(client) {
     sentAny = true;
   }
   if (dirtySuppliers.length) {
+    dirtySuppliers = await mergeWithServer(client, 'suppliers', dirtySuppliers, r => ({ name: r.name, phone: r.phone || '', address: r.address || '' }));
     await upsertChunks(client, 'suppliers', dirtySuppliers.map(s => ({ id: s.id, name: s.name, phone: s.phone || null, address: s.address || null })));
-    for (const supplier of dirtySuppliers) { supplier.dirty = false; supplier.serverSynced = true; }
+    for (const supplier of dirtySuppliers) { supplier.dirty = false; supplier.serverSynced = true; supplier.syncBase = pick(supplier, FIELDS.suppliers); }
     await saveState({ suppliers: dirtySuppliers, meta: false });
     sentAny = true;
   }
@@ -150,12 +272,15 @@ async function syncMasterData(client) {
     await saveState({ products: seedProducts, meta: false });
     sentAny = true;
   }
+  if (await syncGroups(client)) sentAny = true;
+
   if (categoryError) throw categoryError;
   return sentAny;
 }
 
 export async function flushSync() {
   if (getState().syncPaused) return { sent: 0, pending: (await queueList()).length, paused: true };
+  if (Date.now() < circuitUntil) return { sent: 0, pending: (await queueList()).length, coolingDown: true };
   if (running) again = true; // มีงานใหม่ระหว่างกำลังส่ง: ให้รอบที่วิ่งอยู่ส่งต่ออีกรอบ
   if (running || !navigator.onLine) return { sent: 0, pending: (await queueList()).length };
   running = true;
@@ -171,6 +296,10 @@ export async function flushSync() {
     const queue = await queueList();
     for (const operation of queue) {
       if (operation.status === 'failed') continue;
+      if (Number(operation.nextAttemptAt || 0) > Date.now()) {
+        scheduleRetry(Number(operation.nextAttemptAt) - Date.now());
+        break; // รักษาลำดับรายการธุรกรรม ไม่ข้ามงานก่อนหน้า
+      }
       const args = operation.args || {};
       operation.tries = Number(operation.tries || 0) + 1;
       await queueUpdate(operation);
@@ -231,23 +360,43 @@ export async function flushSync() {
         sent++;
       } catch (error) {
         operation.lastError = describeSyncError(error);
+        lastError = operation.lastError;
         // เก็บคำขอที่ผลลัพธ์อาจยังไม่แน่ชัดไว้ลองใหม่; ข้อผิดพลาดข้อมูล/สิทธิ์ให้เจ้าของตรวจสอบ
         const retryable = masterError || isRetryableSyncError(error, operation.tries);
         operation.status = retryable ? 'pending' : 'failed';
-        await queueUpdate(operation);
+        if (retryable) {
+          consecutiveTransientFailures++;
+          const delay = consecutiveTransientFailures >= CIRCUIT_THRESHOLD
+            ? CIRCUIT_COOLDOWN_MS
+            : getSyncRetryDelay(operation.tries);
+          if (consecutiveTransientFailures >= CIRCUIT_THRESHOLD) circuitUntil = Date.now() + CIRCUIT_COOLDOWN_MS;
+          operation.nextAttemptAt = Date.now() + delay;
+          await queueUpdate(operation);
+          scheduleRetry(delay);
+        } else {
+          operation.nextAttemptAt = 0;
+          await queueUpdate(operation);
+        }
         if (retryable) break;
       }
     }
     if (masterError) throw masterError;
     lastError = '';
+    if (sent > 0 || masterSent) { consecutiveTransientFailures = 0; circuitUntil = 0; }
     return { sent, masterSent, pending: (await queueList()).length };
   } catch (error) {
     lastError = String(error.message || error);
+    if (navigator.onLine) {
+      consecutiveTransientFailures++;
+      const delay = consecutiveTransientFailures >= CIRCUIT_THRESHOLD ? CIRCUIT_COOLDOWN_MS : getSyncRetryDelay(consecutiveTransientFailures);
+      if (consecutiveTransientFailures >= CIRCUIT_THRESHOLD) circuitUntil = Date.now() + CIRCUIT_COOLDOWN_MS;
+      scheduleRetry(delay);
+    }
     throw error;
   } finally {
     running = false;
     for (const resolve of pauseWaiters.splice(0)) resolve();
-    if (again) { again = false; setTimeout(() => flushSync().catch(() => {}), 1000); }
+    if (again) { again = false; scheduleRetry(1000); }
   }
 }
 
@@ -267,7 +416,7 @@ export async function listQueuedOperations() { return queueList(); }
 export async function retryQueuedOperation(id) {
   const item = (await queueList()).find(row => row.id === id);
   if (!item) throw new Error('ไม่พบรายการในคิว');
-  item.status = 'pending'; item.lastError = null;
+  item.status = 'pending'; item.lastError = null; item.tries = 0; item.nextAttemptAt = 0;
   await queueUpdate(item);
   return flushSync();
 }

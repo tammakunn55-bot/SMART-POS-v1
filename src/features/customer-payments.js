@@ -15,7 +15,7 @@ async function receiveCustomerPayment(customerId) {
   const at = new Date().toISOString();
   const rollback = captureState(customer, state.cashEntries);
   const entry = { id:localId, operationRef:opRef, type:'AR_PAYMENT', income:method === 'CASH' ? amount : 0, expense:0, description:`รับชำระหนี้ ${customer.name}`, createdAt:at, syncStatus:'pending' };
-  customer.debt = roundMoney(customer.debt - amount); customer.dirty = true;
+  customer.debt = roundMoney(customer.debt - amount);
   state.cashEntries.unshift(entry);
   try { await commitOperationState({ type:'customer-payment', localId, args:{ p_customer_id:customerId, p_amount:amount, p_op_ref:opRef, p_payment_method:method, p_reference:`รับชำระหนี้ ${customer.name}`, p_at:at } }, { customers:[customer], cashEntries:[entry], meta:false }); } catch (error) { rollback(); throw error; }
   renderCustomers(); updateCustomerSelect(); await safeSync();

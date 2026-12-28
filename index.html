@@ -7,8 +7,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="SMART-POS">
-  <meta name="description" content="SMART-POS v1.0.12 โปรแกรมขายสินค้า">
-  <title>SMART-POS v1.0.12</title>
+  <meta name="description" content="SMART-POS v1.0.15 โปรแกรมขายสินค้า">
+  <title>SMART-POS v1.0.15</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
@@ -50,14 +50,24 @@
 #page-products td{vertical-align:middle}
 #page-products .product-row-actions{display:flex;gap:6px;align-items:center;white-space:nowrap}
 #page-products .product-more{position:relative}
-#page-products .product-more>div{position:absolute;right:0;z-index:5;background:white;border:1px solid #dbe4ef;border-radius:10px;padding:8px;box-shadow:0 8px 24px #0f172a22;display:grid;gap:5px}
+#page-products .product-more>div{position:static;z-index:auto;background:#f8fafc;border:1px solid #dbe4ef;border-radius:10px;padding:8px;margin-top:5px;box-shadow:none;display:grid;gap:5px;min-width:150px}
+#page-products .table-wrap{overflow:auto;max-width:100%;overscroll-behavior:contain}
+#page-products table{min-width:860px;border-collapse:separate;border-spacing:0}
+#page-products thead th{position:sticky;top:0;z-index:2;background:#edf3fb;white-space:nowrap}
+#page-products td{max-width:260px}
+#page-products .product-row-actions{flex-wrap:wrap;white-space:normal;min-width:150px}
+#page-products .product-row-actions>.btn{min-height:34px}
+#page-products .product-more[open]{min-width:150px}
+#page-products .product-group-pill{display:inline-flex;align-items:center;gap:7px;border:1px solid #cbd5e1;background:#f8fafc;border-radius:10px;padding:5px 8px}
+#page-products .product-group-pill small{color:#64748b}
+@media(max-width:700px){#page-products .table-wrap{max-height:65vh}#page-products .product-row-actions{display:grid;grid-template-columns:1fr 1fr}#page-products .product-more{grid-column:1/-1}#page-products .product-more>div{grid-template-columns:1fr 1fr}}
 #page-products .field{min-height:40px}
 #page-products .product-filter-panel .row{align-items:end}
 </style></head>
 <body>
   <div id="auth-screen" class="auth-wrap">
     <div class="card stack">
-      <div><div class="brand" style="color:#172554;font-size:23px">SMART-POS <span style="color:#2563eb">v1.0.12</span></div><div class="muted" style="font-size:13px">ระบบขายสินค้า • เจ้าของร้าน</div></div>
+      <div><div class="brand" style="color:#172554;font-size:23px">SMART-POS <span style="color:#2563eb">v1.0.15</span></div><div class="muted" style="font-size:13px">ระบบขายสินค้า • เจ้าของร้าน</div></div>
       <div id="auth-config" class="stack">
         <label class="stack"><span class="muted">Supabase Project URL</span><input id="cfg-url" class="field" placeholder="https://xxxx.supabase.co" autocomplete="url"></label>
         <label class="stack"><span class="muted">Supabase anon / publishable key</span><input id="cfg-key" class="field" placeholder="eyJ..." autocomplete="off"></label>
@@ -74,7 +84,7 @@
   </div>
 
   <div id="app-shell" class="hidden">
-    <header class="topbar"><div><div class="brand">SMART-POS <span style="color:#93c5fd">v1.0.12</span></div><div class="subtle" id="store-label">ระบบขายสินค้า</div></div><div class="row"><span><i id="network-dot" class="online"></i><span id="network-label" class="subtle">กำลังตรวจสอบ</span></span><button class="btn small" id="sync-now">ซิงก์</button></div></header>
+    <header class="topbar"><div><div class="brand">SMART-POS <span style="color:#93c5fd">v1.0.15</span></div><div class="subtle" id="store-label">ระบบขายสินค้า</div></div><div class="row"><span><i id="network-dot" class="online"></i><span id="network-label" class="subtle">กำลังตรวจสอบ</span></span><button class="btn small" id="sync-now">ซิงก์</button></div></header>
     <main>
       <section id="page-sale" class="page active">
         <div class="section-head"><h1>ขายสินค้า</h1></div>

@@ -26,3 +26,9 @@ export function describeSyncError(error) {
   const details = [status ? `HTTP ${status}` : '', code ? `code ${code}` : ''].filter(Boolean).join(', ');
   return details ? `${message} (${details})` : message;
 }
+
+// Exponential backoff with a bounded delay; suitable for Safari foreground retries.
+export function getSyncRetryDelay(tries = 1, baseMs = 1200, maxMs = 180000) {
+  const attempt = Math.max(1, Math.min(tries, 16));
+  return Math.min(maxMs, baseMs * (2 ** (attempt - 1)));
+}
